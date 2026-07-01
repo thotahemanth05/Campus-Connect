@@ -1,328 +1,406 @@
-# Engineering College Event Management System
+# 🎓 Campus Connect
 
-A comprehensive, production-ready web application for managing college events, clubs, registrations, and payments. Built with the MERN stack (MongoDB, Express, React, Node.js).
+> A full-stack MERN application for managing college clubs, events, registrations, attendance, QR-based tickets, and role-based administration.
 
-## Features
+![React](https://img.shields.io/badge/Frontend-React%2019-61DAFB?logo=react)
+![Node.js](https://img.shields.io/badge/Backend-Node.js-339933?logo=node.js)
+![Express](https://img.shields.io/badge/Framework-Express-000000?logo=express)
+![MongoDB](https://img.shields.io/badge/Database-MongoDB-47A248?logo=mongodb)
+![TypeScript](https://img.shields.io/badge/Language-TypeScript-3178C6?logo=typescript)
+![License](https://img.shields.io/badge/License-MIT-yellow)
 
-### Multi-Role Access Control
-- **Superadmin**: Full system control, manage clubs, approve users/events, view analytics
-- **Faculty**: Create events, manage registrations, view attendance
-- **Coordinator**: Mark attendance, verify tickets, view event registrations
-- **Student**: Browse events, register, download tickets, submit reviews
+---
 
-### Core Functionality
-- **Event Management**: Create, approve, publish events with rich details
-- **Registration System**: Free and paid event registration with capacity management
-- **Payment Integration**: Razorpay integration for secure payments
-- **QR Code Tickets**: Generate and verify tickets with QR codes
-- **Attendance Tracking**: Real-time attendance marking by coordinators
-- **Review & Ratings**: Students can review events after attendance
-- **Email OTP Verification**: Secure signup with email verification
-- **Audit Logging**: Track all system activities
+# 📖 Overview
 
-## Technology Stack
+Campus Connect is a modern college event management platform developed using the MERN stack.
 
-### Backend
-- Node.js + Express.js
-- MongoDB with Mongoose
-- JWT Authentication (Access + Refresh tokens)
-- bcrypt for password hashing
-- Razorpay for payments
-- Nodemailer for emails
-- QRCode generation
-- Winston for logging
+The platform enables students to discover and register for events, faculty to organize events, coordinators to manage attendance, and administrators to control the complete system through dedicated dashboards.
 
-### Frontend
-- React 19 + TypeScript
+The system includes secure authentication, email OTP verification, QR-based tickets, attendance tracking, dashboard analytics, and a scalable role-based architecture.
+
+---
+
+# ✨ Key Features
+
+## 👨‍🎓 Student
+
+- Student Registration & Login
+- Email OTP Verification
+- Browse Clubs & Events
+- Search & Filter Events
+- Register for Events
+- QR Code Event Tickets
+- View My Registrations
+- Download Tickets
+- Submit Reviews & Ratings
+- Student Dashboard
+
+---
+
+## 👨‍🏫 Faculty
+
+- Faculty Login
+- Create Events
+- Edit Events
+- Delete Events
+- Manage Club Events
+- View Registrations
+- Faculty Dashboard
+
+---
+
+## 👨‍💼 Coordinator
+
+- Coordinator Dashboard
+- QR Ticket Verification
+- Attendance Management
+- Event Registration Monitoring
+
+---
+
+## 👨‍💻 Administrator
+
+- Manage Users
+- Approve Faculty & Students
+- Club Management
+- Event Approval
+- Dashboard Analytics
+- Audit Logs
+
+---
+
+# 🚀 Highlights
+
+- ✅ Role-Based Authentication
+- ✅ JWT Authentication
+- ✅ Email OTP Verification
+- ✅ Secure Password Hashing
+- ✅ QR Code Ticket Generation
+- ✅ Attendance Tracking
+- ✅ Dashboard Analytics
+- ✅ Event Search & Filtering
+- ✅ Student Reviews & Ratings
+- 🚧 Razorpay Payment Integration (In Progress)
+- 🚧 Certificate Generation (Planned)
+
+---
+
+# 🛠 Technology Stack
+
+## Frontend
+
+- React 19
+- TypeScript
 - React Router v6
 - Tailwind CSS
-- shadcn/ui components
-- Axios for API calls
-- date-fns for date formatting
+- shadcn/ui
+- Axios
+- date-fns
 
-## Project Structure
+---
+
+## Backend
+
+- Node.js
+- Express.js
+- MongoDB
+- Mongoose
+- JWT Authentication
+- bcrypt
+- Nodemailer
+- QRCode
+- Winston Logger
+
+---
+
+## Database
+
+- MongoDB
+
+---
+
+## Authentication
+
+- JWT Access Token
+- Refresh Token
+- Email OTP Verification
+- Role-Based Access Control (RBAC)
+
+---
+
+## Payment
+
+- Razorpay Integration *(Currently Under Development)*
+
+---
+
+# 📂 Project Structure
 
 ```
-├── app/                          # React Frontend
-│   ├── src/
-│   │   ├── components/           # Reusable components
-│   │   ├── contexts/             # React contexts (Auth)
-│   │   ├── layouts/              # Page layouts
-│   │   ├── pages/                # All pages
-│   │   │   ├── auth/             # Login, Signup, OTP
-│   │   │   ├── admin/            # Superadmin pages
-│   │   │   ├── faculty/          # Faculty pages
-│   │   │   ├── coordinator/      # Coordinator pages
-│   │   │   ├── student/          # Student pages
-│   │   │   └── ...               # Public pages
-│   │   ├── services/             # API services
-│   │   └── types/                # TypeScript types
+Campus-Connect
+│
+├── app
+│   ├── backend
+│   │   ├── middleware
+│   │   ├── models
+│   │   ├── routes
+│   │   ├── scripts
+│   │   ├── utils
+│   │   ├── server.js
+│   │   └── package.json
+│   │
+│   ├── src
+│   │   ├── components
+│   │   ├── contexts
+│   │   ├── layouts
+│   │   ├── pages
+│   │   ├── services
+│   │   ├── types
+│   │   └── App.tsx
+│   │
+│   ├── public
 │   └── package.json
 │
-├── backend/                      # Node.js Backend
-│   ├── models/                   # Mongoose schemas
-│   │   ├── User.js
-│   │   ├── Club.js
-│   │   ├── Event.js
-│   │   ├── Registration.js
-│   │   ├── Payment.js
-│   │   ├── Review.js
-│   │   ├── OTP.js
-│   │   └── AuditLog.js
-│   ├── routes/                   # API routes
-│   ├── middleware/               # Auth, validation, error handling
-│   ├── utils/                    # Email, JWT, Razorpay utilities
-│   ├── server.js                 # Main server file
-│   └── package.json
-│
-└── README.md
+├── README.md
+├── DATABASE_SCHEMA.md
+├── DEPLOYMENT_GUIDE.md
+└── PROJECT_SUMMARY.md
 ```
 
-## Setup Instructions
+---
 
-### Prerequisites
-- Node.js 18+ 
-- MongoDB (local or Atlas)
-- npm or yarn
+# 📸 Screenshots
 
-### 1. Clone and Setup Backend
+> *(Add screenshots after uploading images)*
+
+### 🏠 Home Page
+
+![Home](screenshots/home.png)
+
+---
+
+### 👨‍🎓 Student Dashboard
+
+![Student](screenshots/student-dashboard.png)
+
+---
+
+### 👨‍🏫 Faculty Dashboard
+
+![Faculty](screenshots/faculty-dashboard.png)
+
+---
+
+### 👨‍💻 Admin Dashboard
+
+![Admin](screenshots/admin-dashboard.png)
+
+---
+
+### 📅 Event Details
+
+![Event](screenshots/event-details.png)
+
+---
+
+# ⚙ Installation
+
+## Clone Repository
 
 ```bash
-cd backend
-
-# Install dependencies
-npm install
-
-# Create .env file
-cp .env.example .env
-
-# Edit .env with your configuration
-# Required variables:
-# - MONGO_URI (MongoDB connection string)
-# - JWT_SECRET (random secret key)
-# - JWT_REFRESH_SECRET (random secret key)
-# - RZP_KEY_ID (Razorpay key - optional for testing)
-# - RZP_KEY_SECRET (Razorpay secret - optional for testing)
+git clone https://github.com/thotahemanth05/Campus-Connect.git
 ```
 
-**Sample .env for testing:**
-```env
-PORT=5000
-NODE_ENV=development
-FRONTEND_URL=http://localhost:5173
-MONGO_URI=mongodb://localhost:27017/college_events
-JWT_SECRET=your-super-secret-jwt-key-change-in-production
-JWT_REFRESH_SECRET=your-super-secret-refresh-key-change-in-production
-JWT_EXPIRE=1h
-JWT_REFRESH_EXPIRE=7d
-RZP_KEY_ID=
-RZP_KEY_SECRET=
-OTP_EXPIRE_MINUTES=5
-OTP_MAX_ATTEMPTS=5
-TICKET_SECRET=your-ticket-qr-secret-key
-```
+---
 
-### 2. Start Backend Server
-
-```bash
-# In backend directory
-npm start
-
-# Or for development with auto-restart
-npm run dev
-```
-
-The backend will start on `http://localhost:5000`
-
-**Note:** OTPs will be displayed in the terminal for testing purposes.
-
-### 3. Setup Frontend
+## Install Frontend
 
 ```bash
 cd app
 
-# Install dependencies
 npm install
-
-# Create .env file
-cp .env.example .env
 ```
 
-**Sample .env for frontend:**
-```env
-VITE_API_URL=http://localhost:5000/api
-VITE_RAZORPAY_KEY_ID=
-```
+---
 
-### 4. Start Frontend Development Server
+## Install Backend
 
 ```bash
-# In app directory
+cd backend
+
+npm install
+```
+
+---
+
+## Configure Backend Environment
+
+Create a `.env` file inside the backend folder.
+
+```env
+PORT=5000
+
+NODE_ENV=development
+
+MONGO_URI=your_mongodb_connection
+
+JWT_SECRET=your_secret
+
+JWT_REFRESH_SECRET=your_refresh_secret
+
+EMAIL_USER=your_email
+
+EMAIL_PASS=your_email_password
+
+RZP_KEY_ID=your_razorpay_key
+
+RZP_KEY_SECRET=your_razorpay_secret
+
+TICKET_SECRET=your_ticket_secret
+```
+
+---
+
+## Configure Frontend Environment
+
+Create `.env`
+
+```env
+VITE_API_URL=http://localhost:5000/api
+
+VITE_RAZORPAY_KEY_ID=your_key
+```
+
+---
+
+## Run Backend
+
+```bash
 npm run dev
 ```
 
-The frontend will start on `http://localhost:5173`
+---
 
-## Testing the Application
+## Run Frontend
 
-### 1. Create Superadmin Account
-
-Since there's no default superadmin, you need to create one manually in MongoDB:
-
-```javascript
-// Connect to MongoDB and run:
-db.users.insertOne({
-  role: "superadmin",
-  name: "Admin User",
-  email: "admin@mlritm.ac.in",
-  passwordHash: "$2a$12$YourHashedPasswordHere", // Use bcrypt to hash
-  emailVerified: true,
-  approvalStatus: "approved",
-  department: "CSE",
-  isActive: true,
-  createdAt: new Date(),
-  updatedAt: new Date()
-})
+```bash
+npm run dev
 ```
 
-Or use the API to signup and manually update the role in database.
+---
 
-### 2. Test Flow
+# 🔐 Security Features
 
-1. **Signup as Student/Faculty**
-   - Visit `http://localhost:5173/signup/student`
-   - Fill in details (use @mlritm.ac.in email)
-   - OTP will be displayed in backend terminal
-   - Verify OTP
+- Password Hashing using bcrypt
+- JWT Authentication
+- Refresh Tokens
+- Email OTP Verification
+- Protected Routes
+- Role-Based Authorization
+- Secure API Validation
+- Helmet Security
+- CORS Protection
+- Audit Logging
 
-2. **Superadmin Approval**
-   - Login as superadmin
-   - Go to "Pending Users"
-   - Approve the new user
+---
 
-3. **Create Club (Superadmin)**
-   - Go to "Clubs" section
-   - Create a new club
-   - Assign faculty advisor
+# 📊 Available Roles
 
-4. **Create Event (Faculty)**
-   - Login as faculty
-   - Go to "Create Event"
-   - Submit event for approval
+| Role | Permissions |
+|------|-------------|
+| Student | Register, Tickets, Reviews |
+| Faculty | Manage Events |
+| Coordinator | Attendance & Ticket Verification |
+| Superadmin | Complete System Management |
 
-5. **Approve Event (Superadmin)**
-   - Go to "Pending Events"
-   - Approve the event
+---
 
-6. **Register for Event (Student)**
-   - Browse events
-   - Click "Register"
-   - For paid events, complete payment (if Razorpay configured)
+# 📌 API Modules
 
-7. **Mark Attendance (Coordinator)**
-   - Login as coordinator
-   - Go to "Attendance"
-   - Mark students as attended
+### Authentication
 
-## API Documentation
+- Signup
+- Login
+- Email OTP
+- Refresh Token
+- Forgot Password
+- Reset Password
 
-### Authentication Endpoints
-- `POST /api/auth/signup-student` - Student registration
-- `POST /api/auth/signup-faculty` - Faculty registration
-- `POST /api/auth/verify-otp` - Verify email OTP
-- `POST /api/auth/resend-otp` - Resend OTP
-- `POST /api/auth/login` - Login
-- `POST /api/auth/refresh` - Refresh token
-- `POST /api/auth/forgot-password` - Request password reset
-- `POST /api/auth/reset-password` - Reset password with OTP
+---
 
-### Admin Endpoints
-- `GET /api/admin/dashboard` - Dashboard stats
-- `GET /api/admin/pending-users` - List pending users
-- `PATCH /api/admin/approve-user/:userId` - Approve/reject user
-- `GET /api/admin/users` - List all users
-- `POST /api/admin/clubs` - Create club
-- `GET /api/admin/clubs` - List clubs
-- `GET /api/admin/pending-events` - List pending events
-- `PATCH /api/admin/approve-event/:eventId` - Approve/reject event
-- `GET /api/admin/audit-logs` - View audit logs
+### Events
 
-### Events Endpoints
-- `GET /api/events` - List events
-- `GET /api/events/:eventId` - Get event details
-- `POST /api/events` - Create event (faculty)
-- `PUT /api/events/:eventId` - Update event
-- `DELETE /api/events/:eventId` - Cancel event
-- `GET /api/events/:eventId/registrations` - Get registrations
+- Create Event
+- Edit Event
+- Delete Event
+- Browse Events
+- Event Details
 
-### Registration Endpoints
-- `POST /api/registrations/events/:eventId/register` - Register for event
-- `GET /api/registrations/my-registrations` - My registrations
-- `GET /api/registrations/:registrationId/ticket` - Get ticket
-- `DELETE /api/registrations/:registrationId` - Cancel registration
+---
 
-### Payment Endpoints
-- `POST /api/payments/verify` - Verify payment
-- `POST /api/payments/webhook/razorpay` - Razorpay webhook
-- `GET /api/payments/my-payments` - My payment history
+### Registrations
 
-### Coordinator Endpoints
-- `GET /api/coordinator/events` - Get assigned events
-- `GET /api/coordinator/events/:eventId/registrations` - Get registrations
-- `POST /api/coordinator/registrations/:registrationId/attendance` - Mark attendance
-- `POST /api/coordinator/verify-ticket` - Verify ticket
+- Register
+- Cancel Registration
+- Download Ticket
 
-## Environment Variables Reference
+---
 
-### Backend (.env)
-| Variable | Description | Required |
-|----------|-------------|----------|
-| PORT | Server port | No (default: 5000) |
-| MONGO_URI | MongoDB connection string | Yes |
-| JWT_SECRET | JWT signing secret | Yes |
-| JWT_REFRESH_SECRET | Refresh token secret | Yes |
-| RZP_KEY_ID | Razorpay Key ID | For payments |
-| RZP_KEY_SECRET | Razorpay Key Secret | For payments |
-| SMTP_HOST | Email SMTP host | For emails |
-| SMTP_USER | Email username | For emails |
-| SMTP_PASS | Email password | For emails |
+### Payments
 
-### Frontend (.env)
-| Variable | Description | Required |
-|----------|-------------|----------|
-| VITE_API_URL | Backend API URL | Yes |
-| VITE_RAZORPAY_KEY_ID | Razorpay public key | For payments |
+- Razorpay Verification
+- Payment History
 
-## Security Features
+---
 
-- Password hashing with bcrypt (12 rounds)
-- JWT tokens with expiration
-- Email OTP verification
-- Role-based access control (RBAC)
-- Rate limiting on auth endpoints
-- Input validation with express-validator
-- Helmet for security headers
-- CORS configuration
-- Audit logging for all actions
+### Attendance
 
-## Production Deployment
+- QR Verification
+- Attendance Marking
 
-### Backend
-1. Set up MongoDB Atlas
-2. Configure environment variables
-3. Use PM2 for process management
-4. Set up Nginx reverse proxy
-5. Enable HTTPS with Let's Encrypt
+---
 
-### Frontend
-1. Build for production: `npm run build`
-2. Deploy `dist/` folder to static hosting
-3. Configure API URL in environment
+### Reviews
 
-## License
+- Event Reviews
+- Ratings
 
-MIT License - Feel free to use for your college or organization.
+---
 
-## Support
+# 📈 Future Enhancements
 
-For issues or questions, please check the code comments or create an issue in the repository.
+- 🎓 Certificate Generation
+- 📱 Mobile Application
+- 🔔 Push Notifications
+- 🤖 AI Event Recommendations
+- 📅 Google Calendar Integration
+- ☁ Cloud Deployment
+- 📊 Advanced Analytics
+
+---
+
+# 👨‍💻 Developer
+
+**Thota Hemanth**
+
+B.Tech – Computer Science & Engineering (Cyber Security)
+
+Marri Laxman Reddy Institute of Technology and Management (MLRITM)
+
+GitHub:
+https://github.com/thotahemanth05
+
+---
+
+# 📄 License
+
+This project is licensed under the MIT License.
+
+---
+
+# ⭐ Support
+
+If you found this project useful, please consider giving it a ⭐ on GitHub.
+
+It helps others discover the project and motivates further development.
