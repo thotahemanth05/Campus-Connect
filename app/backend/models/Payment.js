@@ -108,11 +108,9 @@ method: {
 });
 
 // Indexes
-paymentSchema.index({ razorpayOrderId: 1 }, { unique: true });
 paymentSchema.index({ razorpayPaymentId: 1 });
 paymentSchema.index({ registrationId: 1 });
 paymentSchema.index({ userId: 1 });
 paymentSchema.index({ eventId: 1 });
 paymentSchema.index({ status: 1 });
-
 module.exports = mongoose.model('Payment', paymentSchema);

@@ -42,7 +42,6 @@ const userSchema = new mongoose.Schema({
     type: String,
     minlength: 10,
     maxlength: 10,
-    sparse: true,
     trim: true,
     match: [/^(?=.*[A-Za-z])(?=.*\d)[A-Za-z\d]{10}$/, 'Roll number must be 10 alphanumeric characters']
   },
@@ -110,7 +109,6 @@ const userSchema = new mongoose.Schema({
 });
 
 // Indexes
-userSchema.index({ email: 1 }, { unique: true });
 userSchema.index({ rollNo: 1 }, { unique: true, sparse: true });
 userSchema.index({ role: 1 });
 userSchema.index({ approvalStatus: 1 });
