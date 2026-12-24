@@ -2,7 +2,7 @@ const express = require('express');
 const { body, param, validationResult } = require('express-validator');
 const router = express.Router();
 const QRCode = require('qrcode');
-const { Registration, Event, User } = require('../models');
+const { Registration, Event, User, Payment } = require('../models');
 const { authenticate, authorize } = require('../middleware/auth.middleware');
 const { createOrder, generateTicketQRData } = require('../utils/razorpay.utils');
 const {
@@ -51,11 +51,20 @@ router.post('/events/:eventId/register', [
     }
 
     // Check for existing registration
-    const existingRegistration = await Registration.findOne({ userId, eventId });
-    if (existingRegistration) {
-      return res.status(400).json({ message: 'You are already registered for this event' });
-    }
+// Check for existing active registration
+const existingRegistration = await Registration.findOne({
+  userId,
+  eventId,
+  status: {
+    $in: ['pending', 'confirmed']
+  }
+});
 
+if (existingRegistration) {
+  return res.status(400).json({
+    message: 'You already have an active registration for this event'
+  });
+}
     // For paid events, create Razorpay order
 
 // Create a payment order for paid events
@@ -244,64 +253,198 @@ router.get('/:registrationId/ticket', [
   }
 });
 
+
 // @route   DELETE /api/registrations/:registrationId
 // @desc    Cancel registration
 // @access  Student (own registrations)
+
 router.delete('/:registrationId', [
   authenticate,
-  param('registrationId').isMongoId().withMessage('Valid registration ID required'),
+  param('registrationId')
+    .isMongoId()
+    .withMessage('Valid registration ID required'),
   handleValidationErrors
 ], async (req, res) => {
   try {
     const { registrationId } = req.params;
 
-    const registration = await Registration.findById(registrationId);
+    const registration = await Registration.findById(
+      registrationId
+    );
+
     if (!registration) {
-      return res.status(404).json({ message: 'Registration not found' });
+      return res.status(404).json({
+        message: 'Registration not found'
+      });
     }
 
-    // Check ownership
-    if (registration.userId.toString() !== req.user.userId && req.user.role !== 'superadmin') {
-      return res.status(403).json({ message: 'Not authorized to cancel this registration' });
-    }
+    // Verify ownership
+const ownerId = String(registration.userId);
+const currentUserId = String(req.user.userId);
 
-    // Check if can be cancelled
+if (
+  ownerId !== currentUserId &&
+  req.user.role !== 'superadmin'
+) {
+  return res.status(403).json({
+    message: 'Not authorized to cancel this registration'
+  });
+}
+
+    // Prevent repeated cancellation
     if (!['pending', 'confirmed'].includes(registration.status)) {
-      return res.status(400).json({ message: 'Registration cannot be cancelled' });
+      return res.status(400).json({
+        message: 'Registration cannot be cancelled'
+      });
     }
 
     const event = await Event.findById(registration.eventId);
 
-    // Don't allow cancellation if event has started
-    if (event.eventDate < new Date()) {
-      return res.status(400).json({ message: 'Cannot cancel after event has started' });
+    if (!event) {
+      return res.status(404).json({
+        message: 'Event not found'
+      });
     }
 
-    // If paid and confirmed, need to process refund
-    if (registration.paymentStatus === 'paid') {
-      // TODO: Process refund through Razorpay
-      registration.paymentStatus = 'refunded';
+    // Prevent cancellation after the event starts
+    if (event.eventDate <= new Date()) {
+      return res.status(400).json({
+        message: 'Cannot cancel after event has started'
+      });
     }
 
-    registration.status = 'cancelled';
-    registration.cancelledAt = new Date();
-    await registration.save();
+    if (registration.attended) {
+      return res.status(400).json({
+        message: 'Cannot cancel an attended registration'
+      });
+    }
 
-    // Decrement event registered count
-    await Event.decrementRegisteredCount(registration.eventId);
+    const wasConfirmed = registration.status === 'confirmed';
+    const wasPaid = registration.paymentStatus === 'paid';
 
-    await logAction(auditActions.REGISTRATION_CANCELLED, {
-      userId: req.user.userId,
-      role: req.user.role
-    }, {
-      targetEvent: registration.eventId,
-      metadata: { registrationId }
+    let demoPayment = null;
+
+    // Handle paid registrations
+    if (wasPaid) {
+      // Do not simulate refunds for real payments
+      if (registration.paymentGateway !== 'demo') {
+        return res.status(400).json({
+          message: 'Real payment refunds require administrator assistance'
+        });
+      }
+
+      demoPayment = await Payment.findOne({
+        registrationId: registration._id,
+        gateway: 'demo',
+        status: 'captured'
+      });
+
+      if (!demoPayment) {
+        return res.status(409).json({
+          message: 'Demo payment record requires verification'
+        });
+      }
+    }
+
+    // Check whether a payment is currently being processed
+    if (registration.status === 'pending') {
+      const processingPayment = await Payment.exists({
+        registrationId: registration._id,
+        status: { $in: ['created', 'authorized', 'captured'] }
+      });
+
+      if (processingPayment) {
+        return res.status(409).json({
+          message: 'Payment is being processed. Please try again.'
+        });
+      }
+    }
+
+    // Atomically prevent duplicate cancellations
+    const cancelledRegistration =
+      await Registration.findOneAndUpdate(
+        {
+          _id: registration._id,
+          status: registration.status,
+          paymentStatus: registration.paymentStatus,
+          attended: { $ne: true }
+        },
+        {
+          $set: {
+            status: 'cancelled',
+            cancelledAt: new Date(),
+            paymentStatus: wasPaid
+              ? 'refunded'
+              : registration.paymentStatus,
+            qrCode: null
+          },
+          $unset: {
+            expiresAt: 1
+          }
+        },
+        { new: true }
+      );
+
+    if (!cancelledRegistration) {
+      return res.status(409).json({
+        message: 'Registration has already been updated'
+      });
+    }
+
+    // Record simulated refund
+    if (demoPayment) {
+      await Payment.updateOne(
+        {
+          _id: demoPayment._id,
+          status: 'captured'
+        },
+        {
+          $set: {
+            status: 'refunded',
+            refundAmount: demoPayment.amount
+          }
+        }
+      );
+    }
+
+    // Release a seat only for confirmed registrations
+    if (wasConfirmed) {
+      await Event.decrementRegisteredCount(
+        registration.eventId
+      );
+    }
+
+    // Record cancellation in audit logs
+    await logAction(
+      auditActions.REGISTRATION_CANCELLED,
+      {
+        userId: req.user.userId,
+        role: req.user.role
+      },
+      {
+        targetEvent: registration.eventId,
+        metadata: {
+          registrationId,
+          seatReleased: wasConfirmed,
+          demoRefund: Boolean(demoPayment)
+        }
+      }
+    );
+
+    return res.json({
+      message: demoPayment
+        ? 'Registration cancelled and demo payment refunded'
+        : 'Registration cancelled successfully',
+      demoRefund: Boolean(demoPayment),
+      refundAmount: demoPayment ? demoPayment.amount : 0
     });
 
-    res.json({ message: 'Registration cancelled successfully' });
   } catch (error) {
     console.error('Cancel registration error:', error);
-    res.status(500).json({ message: 'Server error', error: error.message });
+
+    return res.status(500).json({
+      message: 'Unable to cancel registration'
+    });
   }
 });
 

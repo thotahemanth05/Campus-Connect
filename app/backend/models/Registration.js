@@ -1,4 +1,6 @@
+
 const mongoose = require('mongoose');
+const crypto = require('crypto');
 
 const registrationSchema = new mongoose.Schema({
   userId: {
@@ -22,20 +24,20 @@ const registrationSchema = new mongoose.Schema({
     default: 'pending'
   },
 
-// Payment gateway details
-paymentGateway: {
-  type: String,
-  enum: ['razorpay', 'demo', null],
-  default: null
-},
-razorpayOrderId: {
-  type: String,
-  default: null
-},
-razorpayPaymentId: {
-  type: String,
-  default: null
-},
+  // Payment gateway details
+  paymentGateway: {
+    type: String,
+    enum: ['razorpay', 'demo', null],
+    default: null
+  },
+  razorpayOrderId: {
+    type: String,
+    default: null
+  },
+  razorpayPaymentId: {
+    type: String,
+    default: null
+  },
 
   // Ticket details
   ticketId: {
@@ -44,8 +46,9 @@ razorpayPaymentId: {
     sparse: true
   },
   qrCode: {
-    type: String // Base64 QR code image
+    type: String
   },
+
   // Registration timing
   registeredAt: {
     type: Date,
@@ -57,6 +60,7 @@ razorpayPaymentId: {
   cancelledAt: {
     type: Date
   },
+
   // Attendance
   attended: {
     type: Boolean,
@@ -69,15 +73,18 @@ razorpayPaymentId: {
     type: mongoose.Schema.Types.ObjectId,
     ref: 'User'
   },
+
   // Amount paid
   amountPaid: {
     type: Number,
     default: 0
   },
-  // Expiry for pending registrations (for paid events)
+
+  // Pending registration expiry
   expiresAt: {
     type: Date
   },
+
   // Metadata
   ipAddress: {
     type: String
@@ -89,48 +96,85 @@ razorpayPaymentId: {
   timestamps: true
 });
 
-// Compound unique index to prevent duplicate registrations
-registrationSchema.index({ userId: 1, eventId: 1 }, { unique: true });
+// Prevent duplicate active registrations.
+// Cancelled and refunded registrations are retained.
+registrationSchema.index(
+  { userId: 1, eventId: 1 },
+  {
+    name: 'unique_active_registration',
+    unique: true,
+    partialFilterExpression: {
+      status: {
+        $in: ['pending', 'confirmed']
+      }
+    }
+  }
+);
+
+// Additional indexes
 registrationSchema.index({ eventId: 1, status: 1 });
-registrationSchema.index({ ticketId: 1 });
 registrationSchema.index({ razorpayOrderId: 1 });
 registrationSchema.index({ razorpayPaymentId: 1 });
 registrationSchema.index({ status: 1, paymentStatus: 1 });
 
-// Generate ticket ID
-registrationSchema.pre('save', async function(next) {
+// Generate a unique ticket ID
+registrationSchema.pre('save', function(next) {
   if (this.isNew && !this.ticketId) {
-    const timestamp = Date.now().toString(36).toUpperCase();
-    const random = Math.random().toString(36).substring(2, 6).toUpperCase();
+    const timestamp = Date.now()
+      .toString(36)
+      .toUpperCase();
+
+    const random = crypto.randomBytes(8)
+      .toString('hex')
+      .toUpperCase();
+
     this.ticketId = `TCK-${timestamp}-${random}`;
   }
+
   next();
 });
 
-// Method to confirm registration
-registrationSchema.methods.confirm = async function(paymentId = null) {
+// Confirm registration
+registrationSchema.methods.confirm = async function(
+  paymentId = null
+) {
   this.status = 'confirmed';
-  this.paymentStatus = this.paymentStatus === 'free' ? 'free' : 'paid';
+
+  this.paymentStatus =
+    this.paymentStatus === 'free' ? 'free' : 'paid';
+
   this.confirmedAt = new Date();
+  this.expiresAt = undefined;
+
   if (paymentId) {
     this.razorpayPaymentId = paymentId;
   }
+
   return this.save();
 };
 
-// Method to mark attendance
-registrationSchema.methods.markAttendance = async function(markedByUserId) {
+// Mark attendance
+registrationSchema.methods.markAttendance = async function(
+  markedByUserId
+) {
   this.attended = true;
   this.attendedAt = new Date();
   this.markedBy = markedByUserId;
+
   return this.save();
 };
 
-// Method to cancel registration
+// Cancel registration
 registrationSchema.methods.cancel = async function() {
   this.status = 'cancelled';
   this.cancelledAt = new Date();
+  this.qrCode = null;
+  this.expiresAt = undefined;
+
   return this.save();
 };
 
-module.exports = mongoose.model('Registration', registrationSchema);
+module.exports = mongoose.model(
+  'Registration',
+  registrationSchema
+);

@@ -200,7 +200,12 @@ router.post('/registrations/:registrationId/attendance', [
         return res.status(403).json({ message: 'Not authorized to mark attendance for this event' });
       }
     }
-    
+    // Only confirmed registrations can have attendance marked
+if (registration.status !== 'confirmed') {
+  return res.status(400).json({
+    message: 'Attendance can only be marked for confirmed registrations'
+  });
+}
     // Check if event is ongoing or past
     const now = new Date();
     const eventDate = new Date(registration.eventId.eventDate);
@@ -265,15 +270,17 @@ router.post('/registrations/:registrationId/attendance', [
 });
 
 // @route   POST /api/coordinator/verify-ticket
-// @desc    Verify ticket by ticket ID
-// @access  Coordinator/Faculty
+// @desc    Verify ticket and automatically mark attendance
+// @access  Coordinator/Faculty/Superadmin
+
 router.post('/verify-ticket', [
-  body('ticketId').notEmpty().withMessage('Ticket ID required'),
+  body('ticketId').isString().trim().notEmpty()
+    .withMessage('Ticket ID required'),
   handleValidationErrors
 ], async (req, res) => {
   try {
     const { ticketId } = req.body;
-    
+
     const registration = await Registration.findOne({ ticketId })
       .populate({
         path: 'eventId',
@@ -283,35 +290,156 @@ router.post('/verify-ticket', [
         path: 'userId',
         select: 'name email rollNo department section currentYear'
       });
-    
-    if (!registration) {
-      return res.status(404).json({ message: 'Invalid ticket' });
+
+    if (!registration || !registration.eventId || !registration.userId) {
+      return res.status(404).json({
+        valid: false,
+        message: 'Invalid ticket'
+      });
     }
-    
-    // Verify access
-    if (req.user.role === 'coordinator' || req.user.role === 'faculty') {
+
+    // Verify coordinator or faculty permissions
+    if (
+      req.user.role === 'coordinator' ||
+      req.user.role === 'faculty'
+    ) {
       const user = await User.findById(req.user.userId);
-      if (registration.eventId.clubId.toString() !== user.clubId?.toString()) {
-        return res.status(403).json({ message: 'Not authorized to verify this ticket' });
+
+      if (
+        !user ||
+        registration.eventId.clubId.toString() !==
+          user.clubId?.toString()
+      ) {
+        return res.status(403).json({
+          valid: false,
+          message: 'Not authorized to verify this ticket'
+        });
       }
     }
-    
-    res.json({
-      valid: registration.status === 'confirmed',
+
+    // Reject cancelled, refunded or pending registrations
+    if (registration.status !== 'confirmed') {
+      return res.status(400).json({
+        valid: false,
+        message: 'Registration is not confirmed'
+      });
+    }
+
+    const registrationDetails = {
+      id: registration._id,
+      ticketId: registration.ticketId,
+      status: registration.status,
+      event: registration.eventId,
+      attendee: registration.userId
+    };
+
+    // Prevent duplicate attendance
+    if (registration.attended) {
+      return res.json({
+        valid: true,
+        alreadyAttended: true,
+        attendanceMarked: false,
+        message: 'Attendance already marked',
+        registration: {
+          ...registrationDetails,
+          attended: true,
+          attendedAt: registration.attendedAt
+        }
+      });
+    }
+
+    // Validate attendance time window
+    const now = new Date();
+    const eventDate = new Date(registration.eventId.eventDate);
+
+    const attendanceStart = new Date(
+      eventDate.getTime() - 60 * 60 * 1000
+    );
+
+    const attendanceEnd = new Date(
+      eventDate.getTime() + 24 * 60 * 60 * 1000
+    );
+
+    if (now < attendanceStart) {
+      return res.status(400).json({
+        valid: true,
+        attendanceMarked: false,
+        message: 'Attendance marking not started yet',
+        startsAt: attendanceStart
+      });
+    }
+
+    if (now > attendanceEnd) {
+      return res.status(400).json({
+        valid: true,
+        attendanceMarked: false,
+        message: 'Attendance marking period has ended'
+      });
+    }
+
+    // Atomically mark attendance to prevent duplicate updates
+    const updatedRegistration =
+      await Registration.findOneAndUpdate(
+        {
+          _id: registration._id,
+          status: 'confirmed',
+          attended: { $ne: true }
+        },
+        {
+          $set: {
+            attended: true,
+            attendedAt: now,
+            markedBy: req.user.userId
+          }
+        },
+        { new: true }
+      );
+
+    if (!updatedRegistration) {
+      return res.status(409).json({
+        message: 'Registration has changed. Please verify again.'
+      });
+    }
+
+    // Save audit log
+    await logAction(
+      auditActions.ATTENDANCE_MARKED,
+      {
+        userId: req.user.userId,
+        role: req.user.role
+      },
+      {
+        targetEvent: registration.eventId._id,
+        targetUser: registration.userId._id,
+        metadata: {
+          registrationId: registration._id,
+          attended: true,
+          ticketId: registration.ticketId,
+          method: 'ticket_verification'
+        }
+      }
+    );
+
+    return res.json({
+      valid: true,
+      alreadyAttended: false,
+      attendanceMarked: true,
+      message: 'Ticket verified and attendance marked successfully',
       registration: {
-        ticketId: registration.ticketId,
-        status: registration.status,
-        attended: registration.attended,
-        event: registration.eventId,
-        attendee: registration.userId
+        ...registrationDetails,
+        attended: true,
+        attendedAt: updatedRegistration.attendedAt
       }
     });
+
   } catch (error) {
     console.error('Verify ticket error:', error);
-    res.status(500).json({ message: 'Server error', error: error.message });
+
+    return res.status(500).json({
+      message: 'Server error'
+    });
   }
 });
-
 // @route   GET /api/coordinator/export-registrations/:eventId
 // @desc    Export registrations as CSV
 // @access  Coordinator/Faculty
