@@ -256,6 +256,10 @@ export const registrationsAPI = {
 // PAYMENTS API
 // ==========================
 export const paymentsAPI = {
+  processDemoPayment: (data: {
+  orderId: string;
+  outcome: 'success' | 'failure';
+}) => api.post('/payments/demo', data),
   verifyPayment: (data: {
     razorpay_order_id: string;
     razorpay_payment_id: string;

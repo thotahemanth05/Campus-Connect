@@ -49,20 +49,22 @@ export default function EventRegistrations() {
   const exportCSV = () => {
     const headers = ['Name', 'Email', 'Roll No', 'Department', 'Section', 'Year', 'Ticket ID', 'Status', 'Attended'];
     const rows = registrations.map((reg) => {
-      const user = typeof reg.userId === 'object' ? reg.userId : {};
-      return [
-        user.name || '',
-        user.email || '',
-        user.rollNo || '',
-        user.department || '',
-        user.section || '',
-        user.currentYear || '',
-        reg.ticketId || '',
-        reg.status,
-        reg.attended ? 'Yes' : 'No'
-      ];
+      const user = typeof reg.userId === 'object' ? reg.userId : null;
+
+return [
+  user?.name || '',
+  user?.email || '',
+  user?.rollNo || '',
+  user?.department || '',
+  user?.section || '',
+  user?.currentYear || '',
+  reg.ticketId || '',
+  reg.status,
+  reg.attended ? 'Yes' : 'No'
+];
+
     });
-    
+
     const csv = [headers.join(','), ...rows.map(r => r.map(field => `"${field}"`).join(','))].join('\n');
     const blob = new Blob([csv], { type: 'text/csv' });
     const url = URL.createObjectURL(blob);
@@ -128,7 +130,7 @@ export default function EventRegistrations() {
           {filteredRegistrations.map((reg) => {
             const user = typeof reg.userId === 'object' ? reg.userId : null;
             if (!user) return null;
-            
+
             return (
               <Card key={reg.id}>
                 <CardContent className="p-4">

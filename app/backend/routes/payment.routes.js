@@ -5,7 +5,14 @@ const QRCode = require('qrcode');
 const { Payment, Registration, Event } = require('../models');
 const { verifyPaymentSignature, verifyWebhookSignature, fetchPayment } = require('../utils/razorpay.utils');
 const { logAction, auditActions } = require('../utils/audit.utils');
-const { authenticate } = require('../middleware/auth.middleware');
+const { authenticate, authorize } = require('../middleware/auth.middleware');
+const {
+  isDemoMode,
+  generateDemoPaymentId,
+  isDemoOrder
+} = require('../utils/demoPayment.utils');
+
+const { generateTicketQRData } = require('../utils/razorpay.utils');
 
 // Validation middleware
 const handleValidationErrors = (req, res, next) => {
@@ -17,6 +24,254 @@ const handleValidationErrors = (req, res, next) => {
 };
 
 // @route   POST /api/payments/verify
+
+// @route POST /api/payments/demo
+// @desc Process a simulated payment
+// @access Student
+
+router.post('/demo', [
+  authenticate,
+  authorize(['student']),
+  body('orderId').isString().notEmpty(),
+  body('outcome').isIn(['success', 'failure']),
+  handleValidationErrors
+], async (req, res) => {
+  let reservedEventId = null;
+  let confirmed = false;
+  let createdPaymentId = null;
+
+  try {
+    // Ensure demo mode is enabled
+    if (!isDemoMode()) {
+      return res.status(403).json({
+        message: 'Demo payments are disabled'
+      });
+    }
+
+    const { orderId, outcome } = req.body;
+    const userId = req.user.userId;
+
+    // Reject real Razorpay orders
+    if (!isDemoOrder(orderId)) {
+      return res.status(400).json({
+        message: 'Invalid demo payment order'
+      });
+    }
+
+    // Verify registration ownership
+    const registration = await Registration.findOne({
+      razorpayOrderId: orderId,
+      userId,
+      paymentGateway: 'demo'
+    });
+
+    if (!registration) {
+      return res.status(404).json({
+        message: 'Registration not found'
+      });
+    }
+
+    // Prevent duplicate payments
+    if (
+      registration.status === 'confirmed' &&
+      registration.paymentStatus === 'paid'
+    ) {
+      return res.json({
+        message: 'Payment already completed',
+        registration
+      });
+    }
+
+    if (registration.status !== 'pending') {
+      return res.status(400).json({
+        message: 'Registration is not pending'
+      });
+    }
+
+    // Check registration expiry
+    if (
+      registration.expiresAt &&
+      registration.expiresAt < new Date()
+    ) {
+      return res.status(400).json({
+        message: 'Payment order has expired'
+      });
+    }
+
+    // Simulate payment failure
+    if (outcome === 'failure') {
+      return res.status(400).json({
+        message: 'Demo payment failed. Please try again.',
+        mode: 'demo'
+      });
+    }
+
+    // Get event details from the database
+    const event = await Event.findById(
+      registration.eventId
+    );
+
+    if (
+      !event ||
+      !event.isPaid ||
+      event.price <= 0 ||
+      !event.canRegister()
+    ) {
+      return res.status(400).json({
+        message: 'Event is unavailable for registration'
+      });
+    }
+
+    // Generate unique demo transaction ID
+    const paymentId = generateDemoPaymentId();
+
+    // Generate signed QR ticket
+    const qrData = generateTicketQRData(
+      registration.ticketId,
+      registration._id,
+      registration.eventId
+    );
+
+    const qrCode = await QRCode.toDataURL(
+      JSON.stringify(qrData)
+    );
+
+    // Create demo payment record
+    // Unique order ID prevents duplicate payment records
+    const payment = await Payment.create({
+      registrationId: registration._id,
+      userId: registration.userId,
+      eventId: registration.eventId,
+      razorpayOrderId: orderId,
+      razorpayPaymentId: paymentId,
+      amount: event.price,
+      currency: event.currency || 'INR',
+      status: 'created',
+      gateway: 'demo',
+      method: 'demo'
+    });
+
+    createdPaymentId = payment._id;
+
+    // Reserve an available event seat
+    const reservedEvent =
+      await Event.incrementRegisteredCount(
+        registration.eventId
+      );
+
+    if (!reservedEvent) {
+      await Payment.deleteOne({
+        _id: createdPaymentId
+      });
+
+      return res.status(409).json({
+        message: 'Event capacity is full'
+      });
+    }
+
+    reservedEventId = registration.eventId;
+
+    // Confirm registration atomically
+    const updatedRegistration =
+      await Registration.findOneAndUpdate(
+        {
+          _id: registration._id,
+          userId,
+          status: 'pending',
+          paymentGateway: 'demo'
+        },
+        {
+          $set: {
+            status: 'confirmed',
+            paymentStatus: 'paid',
+            razorpayPaymentId: paymentId,
+            amountPaid: payment.amount,
+            confirmedAt: new Date(),
+            qrCode
+          },
+          $unset: {
+            expiresAt: 1
+          }
+        },
+        { new: true }
+      );
+
+    if (!updatedRegistration) {
+      throw new Error(
+        'Registration could not be confirmed'
+      );
+    }
+
+    confirmed = true;
+
+    payment.status = 'captured';
+    await payment.save();
+
+    // Record audit log
+    await logAction(
+      auditActions.PAYMENT_SUCCESS,
+      {
+        userId,
+        role: 'student'
+      },
+      {
+        targetEvent: registration.eventId,
+        metadata: {
+          registrationId: registration._id,
+          paymentId: payment._id,
+          amount: payment.amount,
+          gateway: 'demo'
+        }
+      }
+    );
+
+    return res.json({
+      message: 'Demo payment successful',
+      mode: 'demo',
+      payment: {
+        transactionId: paymentId,
+        amount: payment.amount,
+        currency: payment.currency,
+        status: payment.status
+      },
+      registration: {
+        id: updatedRegistration._id,
+        ticketId: updatedRegistration.ticketId,
+        status: updatedRegistration.status,
+        qrCode: updatedRegistration.qrCode
+      }
+    });
+
+  } catch (error) {
+    console.error('Demo payment error:', error);
+
+    // Roll back unfinished payment operations
+    if (!confirmed) {
+      if (reservedEventId) {
+        await Event.decrementRegisteredCount(
+          reservedEventId
+        ).catch(console.error);
+      }
+
+      if (createdPaymentId) {
+        await Payment.deleteOne({
+          _id: createdPaymentId
+        }).catch(console.error);
+      }
+    }
+
+    if (error.code === 11000) {
+      return res.status(409).json({
+        message: 'Payment is already being processed'
+      });
+    }
+
+    return res.status(500).json({
+      message: 'Demo payment processing failed'
+    });
+  }
+});
+
 // @desc    Verify payment and confirm registration (client callback)
 // @access  Student
 router.post('/verify', [

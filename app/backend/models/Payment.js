@@ -60,11 +60,28 @@ const paymentSchema = new mongoose.Schema({
     ref: 'User'
   },
   // Method and gateway details
-  method: {
-    type: String,
-    enum: ['card', 'netbanking', 'wallet', 'upi', 'emi', 'paylater', null],
-    default: null
-  },
+
+// Method and gateway details
+gateway: {
+  type: String,
+  enum: ['razorpay', 'demo'],
+  default: 'razorpay'
+},
+method: {
+  type: String,
+  enum: [
+    'card',
+    'netbanking',
+    'wallet',
+    'upi',
+    'emi',
+    'paylater',
+    'demo',
+    null
+  ],
+  default: null
+},
+
   // Webhook processing
   webhookProcessed: {
     type: Boolean,

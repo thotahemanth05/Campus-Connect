@@ -15,7 +15,6 @@ import {
 import {
   Calendar,
   MapPin,
-  Users,
   Clock,
   Building2,
   ArrowLeft,
@@ -25,7 +24,7 @@ import {
   Loader2,
   Ticket
 } from 'lucide-react';
-import { eventsAPI, registrationsAPI, reviewsAPI } from '../services/api';
+import { eventsAPI, registrationsAPI, reviewsAPI, paymentsAPI } from '../services/api';
 import { useAuth } from '../contexts/AuthContext';
 import type { Event, Review } from '../types';
 import { format } from 'date-fns';
@@ -42,6 +41,7 @@ export default function EventDetails() {
   const [registering, setRegistering] = useState(false);
   const [showPaymentDialog, setShowPaymentDialog] = useState(false);
   const [paymentData, setPaymentData] = useState<any>(null);
+  const [processingPayment, setProcessingPayment] = useState(false);
   const [userRating, setUserRating] = useState(0);
   const [userReview, setUserReview] = useState('');
   const [submittingReview, setSubmittingReview] = useState(false);
@@ -90,6 +90,7 @@ export default function EventDetails() {
         // Paid event - show payment dialog
         setPaymentData(response.data.payment);
         setShowPaymentDialog(true);
+        await fetchEventDetails();
       } else {
         // Free event - registration complete
         toast.success('Registration successful!');
@@ -103,8 +104,28 @@ export default function EventDetails() {
     }
   };
 
+  const handleDemoPayment = async (outcome: 'success' | 'failure') => {
+    if (!paymentData || paymentData.mode !== 'demo' || processingPayment) return;
+    try {
+      setProcessingPayment(true);
+      const response = await paymentsAPI.processDemoPayment({
+        orderId: paymentData.orderId,
+        outcome
+      });
+      toast.success(response.data.message || 'Demo payment successful!');
+      setShowPaymentDialog(false);
+      setPaymentData(null);
+      await fetchEventDetails();
+    } catch (error: any) {
+      console.error('Demo payment error:', error);
+      toast.error(error.response?.data?.message || 'Demo payment failed');
+    } finally {
+      setProcessingPayment(false);
+    }
+  };
+
   const handlePayment = () => {
-    if (!paymentData) return;
+    if (!paymentData || paymentData.mode === 'demo') return;
 
     const options = {
       key: paymentData.keyId,
@@ -410,6 +431,9 @@ export default function EventDetails() {
                     <p className="text-sm text-muted-foreground">
                       Please complete your payment
                     </p>
+                    {paymentData && (
+                      <Button className="w-full mt-3" onClick={() => setShowPaymentDialog(true)}>Continue Payment</Button>
+                    )}
                   </div>
                 ) : isEventPast ? (
                   <div className="text-center py-4">
@@ -490,25 +514,45 @@ export default function EventDetails() {
       </div>
 
       {/* Payment Dialog */}
-      <Dialog open={showPaymentDialog} onOpenChange={setShowPaymentDialog}>
+      <Dialog open={showPaymentDialog} onOpenChange={(open) => {
+        if (!processingPayment) setShowPaymentDialog(open);
+      }}>
         <DialogContent>
           <DialogHeader>
-            <DialogTitle>Complete Payment</DialogTitle>
-            <DialogDescription>
-              You're registering for {event.title}
-            </DialogDescription>
+            <DialogTitle>
+              {paymentData?.mode === 'demo' ? 'Demo Payment Gateway' : 'Complete Payment'}
+            </DialogTitle>
+            <DialogDescription>You're registering for {event.title}</DialogDescription>
           </DialogHeader>
           <div className="py-4">
             <div className="flex justify-between items-center mb-4 p-4 bg-muted rounded-lg">
               <span>Registration Fee</span>
-              <span className="font-bold">₹{event.price}</span>
+              <span className="font-bold">₹{(paymentData?.amount ?? event.price * 100) / 100}</span>
             </div>
-            <p className="text-sm text-muted-foreground mb-4">
-              Click the button below to proceed with secure payment via Razorpay.
-            </p>
-            <Button className="w-full" onClick={handlePayment}>
-              Pay ₹{event.price}
-            </Button>
+            {paymentData?.mode === 'demo' ? (
+              <div className="space-y-3">
+                <div className="rounded-lg border border-yellow-300 bg-yellow-50 p-3 text-sm text-yellow-800">
+                  <p className="font-semibold">Demo Payment Mode</p>
+                  <p>This is a simulated transaction. No real money will be deducted.</p>
+                </div>
+                <Button className="w-full bg-green-600 hover:bg-green-700 text-white"
+                  disabled={processingPayment} onClick={() => handleDemoPayment('success')}>
+                  {processingPayment ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <CheckCircle className="mr-2 h-4 w-4" />}
+                  Simulate Successful Payment
+                </Button>
+                <Button className="w-full" variant="destructive"
+                  disabled={processingPayment} onClick={() => handleDemoPayment('failure')}>
+                  <XCircle className="mr-2 h-4 w-4" />
+                  Simulate Failed Payment
+                </Button>
+                <p className="text-xs text-center text-muted-foreground">Campus Connect — Demo Payment System</p>
+              </div>
+            ) : (
+              <>
+                <p className="text-sm text-muted-foreground mb-4">Click below to proceed with secure payment via Razorpay.</p>
+                <Button className="w-full" onClick={handlePayment}>Pay ₹{event.price}</Button>
+              </>
+            )}
           </div>
         </DialogContent>
       </Dialog>

@@ -114,11 +114,12 @@ export interface Payment {
   createdAt: string;
 }
 
+
 export interface Review {
   id: string;
   _id?: string;
   userId: string | User;
-  eventId: string;
+  eventId: string | Event;
   registrationId: string;
   rating: number;
   comment?: string;
@@ -128,6 +129,7 @@ export interface Review {
   likes: number;
   createdAt: string;
 }
+
 
 export interface AuditLog {
   id: string;

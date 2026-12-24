@@ -74,7 +74,7 @@ export default function MyReviews() {
                       </p>
                     </div>
                     <Button variant="ghost" size="sm" asChild>
-                      <Link to={`/events/${event.id}`}>
+                      <Link to={`/events/${event._id || event.id}`}>
                         View Event <ArrowRight className="h-4 w-4 ml-1" />
                       </Link>
                     </Button>

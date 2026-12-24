@@ -21,15 +21,22 @@ const registrationSchema = new mongoose.Schema({
     enum: ['pending', 'paid', 'free', 'failed', 'refunded'],
     default: 'pending'
   },
-  // Razorpay details
-  razorpayOrderId: {
-    type: String,
-    default: null
-  },
-  razorpayPaymentId: {
-    type: String,
-    default: null
-  },
+
+// Payment gateway details
+paymentGateway: {
+  type: String,
+  enum: ['razorpay', 'demo', null],
+  default: null
+},
+razorpayOrderId: {
+  type: String,
+  default: null
+},
+razorpayPaymentId: {
+  type: String,
+  default: null
+},
+
   // Ticket details
   ticketId: {
     type: String,
