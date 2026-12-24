@@ -145,6 +145,7 @@ export interface AuditLog {
   timestamp: string;
 }
 
+
 export interface DashboardStats {
   users: {
     total: number;
@@ -169,7 +170,15 @@ export interface DashboardStats {
     confirmed: number;
     pending: number;
   };
+  payments?: {
+    realRevenue: number;
+    demoRevenue: number;
+    realTransactions: number;
+    demoTransactions: number;
+    currency: string;
+  };
 }
+
 
 export interface AuthState {
   user: User | null;

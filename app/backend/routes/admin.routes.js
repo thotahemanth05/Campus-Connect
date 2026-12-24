@@ -1,7 +1,7 @@
 const express = require('express');
 const { body, param, validationResult } = require('express-validator');
 const router = express.Router();
-const { User, Club, Event, Registration, AuditLog } = require('../models');
+const {User,Club,Event,Registration,AuditLog,Payment} = require('../models');
 const { authenticate, authorize } = require('../middleware/auth.middleware');
 const { sendApprovalEmail } = require('../utils/email.service');
 const { logAction, auditActions } = require('../utils/audit.utils');
@@ -25,6 +25,42 @@ router.use(authorize(['superadmin']));
 // @access  Superadmin
 router.get('/dashboard', async (req, res) => {
   try {
+
+const paymentStats = await Payment.aggregate([
+  {
+    $match: {
+      status: {
+        $in: ['captured', 'partially_refunded', 'refunded']
+      },
+      currency: 'INR'
+    }
+  },
+  {
+    $group: {
+      _id: {
+        $ifNull: ['$gateway', 'razorpay']
+      },
+      totalAmount: {
+        $sum: {
+          $subtract: [
+            '$amount',
+            { $ifNull: ['$refundAmount', 0] }
+          ]
+        }
+      },
+      totalTransactions: { $sum: 1 }
+    }
+  }
+]);
+
+const realPayments = paymentStats.find(
+  p => p._id === 'razorpay'
+);
+
+const demoPayments = paymentStats.find(
+  p => p._id === 'demo'
+);
+
     const stats = {
       users: {
         total: await User.countDocuments(),
@@ -44,11 +80,23 @@ router.get('/dashboard', async (req, res) => {
         completed: await Event.countDocuments({ status: 'completed' }),
         cancelled: await Event.countDocuments({ status: 'cancelled' })
       },
-      registrations: {
-        total: await Registration.countDocuments(),
-        confirmed: await Registration.countDocuments({ status: 'confirmed' }),
-        pending: await Registration.countDocuments({ status: 'pending' })
-      }
+
+registrations: {
+  total: await Registration.countDocuments(),
+  confirmed: await Registration.countDocuments({
+    status: 'confirmed'
+  }),
+  pending: await Registration.countDocuments({
+    status: 'pending'
+  })
+},
+payments: {
+  realRevenue: realPayments?.totalAmount || 0,
+  demoRevenue: demoPayments?.totalAmount || 0,
+  realTransactions: realPayments?.totalTransactions || 0,
+  demoTransactions: demoPayments?.totalTransactions || 0,
+  currency: 'INR'
+}
     };
 
     res.json({ stats });

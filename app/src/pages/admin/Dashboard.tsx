@@ -2,7 +2,15 @@ import { useEffect, useState } from 'react';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { adminAPI } from '../../services/api';
 import type { DashboardStats } from '../../types';
-import { Users, Building2, Calendar, Ticket, Loader2 } from 'lucide-react';
+import {
+  Users,
+  Building2,
+  Calendar,
+  Ticket,
+  Loader2,
+  Wallet,
+  FlaskConical
+} from 'lucide-react';
 
 export default function AdminDashboard() {
   const [stats, setStats] = useState<DashboardStats | null>(null);
@@ -117,6 +125,82 @@ export default function AdminDashboard() {
           </Card>
         ))}
       </div>
+
+{/* Payment Analytics */}
+<div className="space-y-4">
+  <div>
+    <h2 className="text-2xl font-bold">
+      Payment Analytics
+    </h2>
+    <p className="text-sm text-muted-foreground">
+      Real and simulated transactions
+    </p>
+  </div>
+
+  {stats?.payments ? (
+    <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+
+      {/* Real Revenue */}
+      <Card>
+        <CardContent className="p-6">
+          <div className="flex items-center justify-between">
+            <div>
+              <p className="text-sm font-medium text-muted-foreground">
+                Real Revenue
+              </p>
+
+              <p className="text-3xl font-bold text-green-600">
+                ₹{stats.payments.realRevenue.toLocaleString('en-IN')}
+              </p>
+
+              <p className="text-sm text-muted-foreground mt-2">
+                {stats.payments.realTransactions} transactions
+              </p>
+            </div>
+
+            <div className="p-3 rounded-full bg-green-50">
+              <Wallet className="h-6 w-6 text-green-600" />
+            </div>
+          </div>
+        </CardContent>
+      </Card>
+
+      {/* Demo Revenue */}
+      <Card>
+        <CardContent className="p-6">
+          <div className="flex items-center justify-between">
+            <div>
+              <p className="text-sm font-medium text-muted-foreground">
+                Simulated Revenue
+              </p>
+
+              <p className="text-3xl font-bold text-purple-600">
+                ₹{stats.payments.demoRevenue.toLocaleString('en-IN')}
+              </p>
+
+              <p className="text-sm text-muted-foreground mt-2">
+                {stats.payments.demoTransactions} demo transactions
+              </p>
+            </div>
+
+            <div className="p-3 rounded-full bg-purple-50">
+              <FlaskConical className="h-6 w-6 text-purple-600" />
+            </div>
+          </div>
+
+          <div className="mt-4 p-2 rounded-md bg-yellow-50 text-yellow-800 text-xs">
+            Simulated payments only. No real money collected.
+          </div>
+        </CardContent>
+      </Card>
+
+    </div>
+  ) : (
+    <p className="text-sm text-muted-foreground">
+      Payment statistics are currently unavailable.
+    </p>
+  )}
+</div>
 
       {/* Quick Actions */}
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
