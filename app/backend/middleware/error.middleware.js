@@ -1,43 +1,76 @@
+
 const errorHandler = (err, req, res, next) => {
-  let error = { ...err };
-  error.message = err.message;
+  if (res.headersSent) {
+    return next(err);
+  }
 
-  console.error('Error:', err);
+  let statusCode = err.statusCode || err.status || 500;
+  let message = err.message || 'Server Error';
 
-  // Mongoose bad ObjectId
+  // Safe server-side logging
+  console.error('Request error:', {
+    name: err.name,
+    code: err.code,
+    statusCode
+  });
+
+  // Mongoose invalid ObjectId
   if (err.name === 'CastError') {
-    const message = 'Resource not found';
-    error = { message, statusCode: 404 };
+    statusCode = 404;
+    message = 'Resource not found';
   }
 
   // Mongoose duplicate key
   if (err.code === 11000) {
-    const field = Object.keys(err.keyValue)[0];
-    const message = `${field} already exists`;
-    error = { message, statusCode: 400 };
+    const field = Object.keys(err.keyValue || {})[0];
+
+    statusCode = 400;
+    message = field
+      ? `${field} already exists`
+      : 'Record already exists';
   }
 
   // Mongoose validation error
   if (err.name === 'ValidationError') {
-    const message = Object.values(err.errors).map(val => val.message).join(', ');
-    error = { message, statusCode: 400 };
+    statusCode = 400;
+    message = Object.values(err.errors)
+      .map(val => val.message)
+      .join(', ');
   }
 
   // JWT errors
   if (err.name === 'JsonWebTokenError') {
-    const message = 'Invalid token';
-    error = { message, statusCode: 401 };
+    statusCode = 401;
+    message = 'Invalid token';
   }
 
   if (err.name === 'TokenExpiredError') {
-    const message = 'Token expired';
-    error = { message, statusCode: 401 };
+    statusCode = 401;
+    message = 'Token expired';
   }
 
-  res.status(error.statusCode || 500).json({
+  // Ensure valid HTTP status code
+  if (!Number.isInteger(statusCode) ||
+      statusCode < 400 || statusCode > 599) {
+    statusCode = 500;
+  }
+
+  const isProduction =
+    process.env.NODE_ENV === 'production' ||
+    process.env.VERCEL === '1';
+
+  // Hide internal server errors in production
+  if (isProduction && statusCode >= 500) {
+    message = 'Internal server error';
+  }
+
+  res.status(statusCode).json({
     success: false,
-    message: error.message || 'Server Error',
-    ...(process.env.NODE_ENV === 'development' && { stack: err.stack })
+    message,
+    ...(!isProduction &&
+      process.env.NODE_ENV === 'development' && {
+        stack: err.stack
+      })
   });
 };
 

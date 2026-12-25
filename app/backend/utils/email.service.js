@@ -1,206 +1,387 @@
+
 const nodemailer = require('nodemailer');
 
-// Create transporter
+// Create Gmail SMTP transporter
 const createTransporter = () => {
-  // For production, use actual SMTP credentials
-  if (process.env.SMTP_HOST && process.env.SMTP_USER) {
-    return nodemailer.createTransport({
-      host: process.env.SMTP_HOST,
-      port: process.env.SMTP_PORT || 587,
-      secure: process.env.SMTP_SECURE === 'true',
-      auth: {
-        user: process.env.SMTP_USER,
-        pass: process.env.SMTP_PASS
-      }
-    });
+  if (
+    !process.env.SMTP_HOST ||
+    !process.env.SMTP_USER ||
+    !process.env.SMTP_PASS
+  ) {
+    throw new Error('SMTP configuration is missing');
   }
 
-  // For development - use Ethereal Email (fake SMTP)
-  return nodemailer.createTransporter({
-    host: 'smtp.ethereal.email',
-    port: 587,
+  return nodemailer.createTransport({
+    host: process.env.SMTP_HOST,
+    port: Number(process.env.SMTP_PORT || 465),
+    secure: process.env.SMTP_SECURE === 'true',
     auth: {
-      user: process.env.ETHEREAL_USER || 'test@ethereal.email',
-      pass: process.env.ETHEREAL_PASS || 'testpass'
-    }
+      user: process.env.SMTP_USER,
+      pass: process.env.SMTP_PASS
+    },
+    connectionTimeout: 10000,
+    greetingTimeout: 10000,
+    socketTimeout: 15000
   });
 };
 
+// Reuse transporter
 let transporter = null;
 
 const getTransporter = async () => {
   if (!transporter) {
     transporter = createTransporter();
   }
+
   return transporter;
 };
 
-// Send email with OTP (displays in terminal for testing)
-const sendOTPEmail = async (email, otp, type = 'verification') => {
-  const subject = type === 'password_reset'
-    ? 'Password Reset OTP - College Events'
-    : 'Email Verification OTP - College Events';
+// Escape dynamic values used in HTML emails
+const escapeHtml = (value) => {
+  return String(value ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+};
+
+// Get sender address
+const getSender = () => {
+  return process.env.FROM_EMAIL ||
+    `Campus Connect <${process.env.SMTP_USER}>`;
+};
+
+// Send email with OTP
+const sendOTPEmail = async (
+  email,
+  otp,
+  type = 'verification'
+) => {
+  const isPasswordReset = type === 'password_reset';
+
+  const subject = isPasswordReset
+    ? 'Password Reset OTP - Campus Connect'
+    : 'Email Verification OTP - Campus Connect';
+
+  const purpose = isPasswordReset
+    ? 'password reset'
+    : 'email verification';
 
   const html = `
-    <div style="font-family: Arial, sans-serif; max-width: 600px; margin: 0 auto;">
-      <h2 style="color: #4F46E5;">College Event Management System</h2>
+    <div style="font-family: Arial, sans-serif;
+                max-width: 600px; margin: 0 auto;">
+
+      <h2 style="color: #4F46E5;">
+        Campus Connect
+      </h2>
+
       <p>Hello,</p>
-      <p>Your OTP for ${type === 'password_reset' ? 'password reset' : 'email verification'} is:</p>
-      <div style="background: #F3F4F6; padding: 20px; text-align: center; margin: 20px 0;">
-        <h1 style="color: #4F46E5; font-size: 36px; letter-spacing: 8px; margin: 0;">${otp}</h1>
+
+      <p>Your OTP for ${purpose} is:</p>
+
+      <div style="background: #F3F4F6;
+                  padding: 20px;
+                  text-align: center;
+                  margin: 20px 0;">
+
+        <h1 style="color: #4F46E5;
+                   font-size: 36px;
+                   letter-spacing: 8px;
+                   margin: 0;">
+          ${escapeHtml(otp)}
+        </h1>
+
       </div>
+
       <p>This OTP will expire in 5 minutes.</p>
-      <p>If you didn't request this, please ignore this email.</p>
-      <hr style="border: none; border-top: 1px solid #E5E7EB; margin: 20px 0;">
-      <p style="color: #6B7280; font-size: 12px;">
-        This is an automated email from the Engineering College Event Management System.
+
+      <p>Do not share this OTP with anyone.</p>
+
+      <p>
+        If you didn't request this,
+        please ignore this email.
       </p>
+
+      <hr style="border: none;
+                 border-top: 1px solid #E5E7EB;
+                 margin: 20px 0;">
+
+      <p style="color: #6B7280; font-size: 12px;">
+        This is an automated email from Campus Connect -
+        University Events and Club Management Platform.
+      </p>
+
     </div>
   `;
 
-  const text = `Your OTP is: ${otp}. This OTP will expire in 5 minutes.`;
+  const text =
+    `Your Campus Connect OTP is: ${otp}. ` +
+    `This OTP will expire in 5 minutes. ` +
+    `Do not share this OTP with anyone.`;
 
   try {
     const transport = await getTransporter();
 
     const info = await transport.sendMail({
-      from: process.env.FROM_EMAIL || 'College Events <noreply@college.edu>',
+      from: getSender(),
       to: email,
       subject,
       text,
       html
     });
 
-    // ALWAYS display OTP in terminal for testing
-    console.log('\n' + '='.repeat(60));
-    console.log('📧 EMAIL OTP SENT');
-    console.log('='.repeat(60));
-    console.log(`To: ${email}`);
-    console.log(`Type: ${type}`);
-    console.log(`OTP: ${otp}`);
-    console.log(`Subject: ${subject}`);
-    console.log('='.repeat(60) + '\n');
+    console.log('OTP email sent successfully');
 
     return {
       success: true,
-      messageId: info.messageId,
-      previewUrl: nodemailer.getTestMessageUrl ? nodemailer.getTestMessageUrl(info) : null
+      messageId: info.messageId
     };
-  } catch (error) {
-    console.error('Email sending error:', error);
 
-    // Still display OTP in terminal even if email fails
-    console.log('\n' + '='.repeat(60));
-    console.log('📧 EMAIL OTP (DISPLAY ONLY - EMAIL FAILED)');
-    console.log('='.repeat(60));
-    console.log(`To: ${email}`);
-    console.log(`Type: ${type}`);
-    console.log(`OTP: ${otp}`);
-    console.log('='.repeat(60) + '\n');
+  } catch (error) {
+    console.error(
+      'OTP email delivery failed:',
+      error.code || error.name
+    );
 
     return {
-      success: true, // Return true so user can still use OTP from terminal
-      otp, // Return OTP for testing
-      error: error.message
+      success: false,
+      error: 'Unable to send OTP email'
     };
   }
 };
 
-// Send approval notification
-const sendApprovalEmail = async (email, name, status, role) => {
+// Send account approval notification
+const sendApprovalEmail = async (
+  email,
+  name,
+  status,
+  role
+) => {
+  const safeName = escapeHtml(name);
+  const safeRole = escapeHtml(role);
+  const safeStatus = escapeHtml(status);
+
+  const frontendUrl =
+    process.env.FRONTEND_URL || 'http://localhost:5173';
+
+  const loginUrl = escapeHtml(
+    `${frontendUrl.replace(/\/+$/, '')}/login`
+  );
+
   const subject = status === 'approved'
-    ? 'Account Approved - College Events'
-    : 'Account Update - College Events';
+    ? 'Account Approved - Campus Connect'
+    : 'Account Update - Campus Connect';
 
   const html = status === 'approved'
     ? `
-      <div style="font-family: Arial, sans-serif; max-width: 600px; margin: 0 auto;">
-        <h2 style="color: #10B981;">Account Approved!</h2>
-        <p>Hello ${name},</p>
-        <p>Your ${role} account has been <strong>approved</strong> by the administrator.</p>
-        <p>You can now log in and start using the system.</p>
-        <a href="${process.env.FRONTEND_URL}/login" 
-           style="display: inline-block; background: #4F46E5; color: white; padding: 12px 24px; 
-                  text-decoration: none; border-radius: 6px; margin: 20px 0;">
+      <div style="font-family: Arial, sans-serif;
+                  max-width: 600px; margin: 0 auto;">
+
+        <h2 style="color: #10B981;">
+          Account Approved!
+        </h2>
+
+        <p>Hello ${safeName},</p>
+
+        <p>
+          Your ${safeRole} account has been
+          <strong>approved</strong>
+          by the administrator.
+        </p>
+
+        <p>
+          You can now log in and start using Campus Connect.
+        </p>
+
+        <a href="${loginUrl}"
+           style="display: inline-block;
+                  background: #4F46E5;
+                  color: white;
+                  padding: 12px 24px;
+                  text-decoration: none;
+                  border-radius: 6px;
+                  margin: 20px 0;">
           Login Now
         </a>
+
       </div>
     `
     : `
-      <div style="font-family: Arial, sans-serif; max-width: 600px; margin: 0 auto;">
-        <h2 style="color: #EF4444;">Account Status Update</h2>
-        <p>Hello ${name},</p>
-        <p>Your ${role} account has been <strong>${status}</strong>.</p>
-        <p>If you have any questions, please contact the administrator.</p>
+      <div style="font-family: Arial, sans-serif;
+                  max-width: 600px; margin: 0 auto;">
+
+        <h2 style="color: #EF4444;">
+          Account Status Update
+        </h2>
+
+        <p>Hello ${safeName},</p>
+
+        <p>
+          Your ${safeRole} account status is
+          <strong>${safeStatus}</strong>.
+        </p>
+
+        <p>
+          If you have any questions,
+          please contact the administrator.
+        </p>
+
       </div>
     `;
 
   try {
     const transport = await getTransporter();
+
     const info = await transport.sendMail({
-      from: process.env.FROM_EMAIL || 'College Events <noreply@college.edu>',
+      from: getSender(),
       to: email,
       subject,
       html
     });
 
-    console.log(`Approval email sent to ${email}: ${status}`);
+    console.log('Account status email sent successfully');
 
-    return { success: true, messageId: info.messageId };
+    return {
+      success: true,
+      messageId: info.messageId
+    };
+
   } catch (error) {
-    console.error('Approval email error:', error);
-    return { success: false, error: error.message };
+    console.error(
+      'Approval email delivery failed:',
+      error.code || error.name
+    );
+
+    return {
+      success: false,
+      error: 'Unable to send account status email'
+    };
   }
 };
 
 // Send event notification
-const sendEventEmail = async (email, name, eventTitle, type = 'registration') => {
+const sendEventEmail = async (
+  email,
+  name,
+  eventTitle,
+  type = 'registration'
+) => {
+  const safeName = escapeHtml(name);
+  const safeEventTitle = escapeHtml(eventTitle);
+
   const subjects = {
-    registration: 'Event Registration Confirmed',
-    reminder: 'Event Reminder',
-    cancellation: 'Event Cancelled'
+    registration: 'Event Registration Confirmed - Campus Connect',
+    reminder: 'Event Reminder - Campus Connect',
+    cancellation: 'Event Cancelled - Campus Connect'
   };
 
   const templates = {
     registration: `
-      <div style="font-family: Arial, sans-serif; max-width: 600px; margin: 0 auto;">
-        <h2 style="color: #4F46E5;">Registration Confirmed!</h2>
-        <p>Hello ${name},</p>
-        <p>You have successfully registered for <strong>${eventTitle}</strong>.</p>
-        <p>Your ticket is available in your dashboard.</p>
+      <div style="font-family: Arial, sans-serif;
+                  max-width: 600px; margin: 0 auto;">
+
+        <h2 style="color: #4F46E5;">
+          Registration Confirmed!
+        </h2>
+
+        <p>Hello ${safeName},</p>
+
+        <p>
+          You have successfully registered for
+          <strong>${safeEventTitle}</strong>.
+        </p>
+
+        <p>
+          Your QR ticket is available in your dashboard.
+        </p>
+
+        <p>Thank you for using Campus Connect!</p>
+
       </div>
     `,
+
     reminder: `
-      <div style="font-family: Arial, sans-serif; max-width: 600px; margin: 0 auto;">
-        <h2 style="color: #F59E0B;">Event Reminder</h2>
-        <p>Hello ${name},</p>
-        <p>This is a reminder for <strong>${eventTitle}</strong> happening soon.</p>
-        <p>Don't forget to bring your ticket!</p>
+      <div style="font-family: Arial, sans-serif;
+                  max-width: 600px; margin: 0 auto;">
+
+        <h2 style="color: #F59E0B;">
+          Event Reminder
+        </h2>
+
+        <p>Hello ${safeName},</p>
+
+        <p>
+          This is a reminder for
+          <strong>${safeEventTitle}</strong>
+          happening soon.
+        </p>
+
+        <p>Don't forget to bring your QR ticket!</p>
+
       </div>
     `,
+
     cancellation: `
-      <div style="font-family: Arial, sans-serif; max-width: 600px; margin: 0 auto;">
-        <h2 style="color: #EF4444;">Event Cancelled</h2>
-        <p>Hello ${name},</p>
-        <p>We regret to inform you that <strong>${eventTitle}</strong> has been cancelled.</p>
-        <p>If you paid for this event, a refund will be processed shortly.</p>
+      <div style="font-family: Arial, sans-serif;
+                  max-width: 600px; margin: 0 auto;">
+
+        <h2 style="color: #EF4444;">
+          Event Cancelled
+        </h2>
+
+        <p>Hello ${safeName},</p>
+
+        <p>
+          We regret to inform you that
+          <strong>${safeEventTitle}</strong>
+          has been cancelled.
+        </p>
+
+        <p>
+          Please check your registration and refund
+          status in your dashboard.
+        </p>
+
       </div>
     `
   };
 
+  // Validate notification type
+  if (!Object.prototype.hasOwnProperty.call(subjects, type)) {
+    return {
+      success: false,
+      error: 'Invalid event notification type'
+    };
+  }
+
   try {
     const transport = await getTransporter();
+
     const info = await transport.sendMail({
-      from: process.env.FROM_EMAIL || 'College Events <noreply@college.edu>',
+      from: getSender(),
       to: email,
       subject: subjects[type],
       html: templates[type]
     });
 
-    return { success: true, messageId: info.messageId };
+    console.log('Event notification sent successfully');
+
+    return {
+      success: true,
+      messageId: info.messageId
+    };
+
   } catch (error) {
-    console.error('Event email error:', error);
-    return { success: false, error: error.message };
+    console.error(
+      'Event email delivery failed:',
+      error.code || error.name
+    );
+
+    return {
+      success: false,
+      error: 'Unable to send event notification'
+    };
   }
 };
 
