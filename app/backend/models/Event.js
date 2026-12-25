@@ -201,29 +201,47 @@ eventSchema.statics.decrementRegisteredCount = async function(eventId) {
   );
 };
 
-// Update average rating
+// Update average rating using only visible reviews
 eventSchema.methods.updateAverageRating = async function() {
   const Review = mongoose.model('Review');
+
   const result = await Review.aggregate([
-    { $match: { eventId: this._id } },
-    { 
-      $group: { 
-        _id: null, 
+    {
+      $match: {
+        eventId: this._id,
+        isVisible: true
+      }
+    },
+    {
+      $group: {
+        _id: null,
         avgRating: { $avg: '$rating' },
         count: { $sum: 1 }
-      } 
+      }
     }
   ]);
-  
-  if (result.length > 0) {
-    this.averageRating = Math.round(result[0].avgRating * 10) / 10;
-    this.totalReviews = result[0].count;
-  } else {
-    this.averageRating = 0;
-    this.totalReviews = 0;
-  }
-  
-  return this.save();
+
+  const averageRating = result.length > 0
+    ? Math.round(result[0].avgRating * 10) / 10
+    : 0;
+
+  const totalReviews = result.length > 0
+    ? result[0].count
+    : 0;
+
+  this.averageRating = averageRating;
+  this.totalReviews = totalReviews;
+
+  return this.constructor.findByIdAndUpdate(
+    this._id,
+    {
+      $set: {
+        averageRating,
+        totalReviews
+      }
+    },
+    { new: true }
+  );
 };
 
 module.exports = mongoose.model('Event', eventSchema);

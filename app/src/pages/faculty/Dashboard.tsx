@@ -20,7 +20,7 @@ export default function FacultyDashboard() {
   const fetchEvents = async () => {
     try {
       setLoading(true);
-      const response = await eventsAPI.getEvents({ limit: 100 });
+      const response = await eventsAPI.getMyEvents();
       const myEvents = response.data.events || [];
       setEvents(myEvents.slice(0, 5));
       setStats({

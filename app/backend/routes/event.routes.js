@@ -25,83 +25,253 @@ router.get('/', optionalAuth, async (req, res) => {
       clubId,
       search,
       upcoming,
+      ongoing,
       past,
       page = 1,
       limit = 12
     } = req.query;
 
-    const query = {};
+    const pageNumber = Number(page);
+    const limitNumber = Number(limit);
 
-    // Status filter
-    if (status) query.status = status;
-    if (status === 'approved') query.isPublished = true;
+    if (
+      !Number.isSafeInteger(pageNumber) ||
+      pageNumber < 1 ||
+      !Number.isSafeInteger(limitNumber) ||
+      limitNumber < 1 ||
+      limitNumber > 100
+    ) {
+      return res.status(400).json({
+        message: 'Invalid pagination parameters'
+      });
+    }
+
+    const query = {};
+    const conditions = [];
+    const now = new Date();
+
+    // Restrict public access to published events
+if (status === 'approved') {
+  query.status = { $in: ['approved', 'completed'] };
+  query.isPublished = true;
+    } else if (req.user?.role === 'superadmin') {
+      if (typeof status !== 'string') {
+        return res.status(400).json({
+          message: 'Invalid event status'
+        });
+      }
+
+      query.status = status;
+    } else {
+      return res.status(403).json({
+        message: 'Not authorized to view these events'
+      });
+    }
 
     // Category filter
-    if (category) query.category = category;
+    if (category) {
+      if (typeof category !== 'string') {
+        return res.status(400).json({
+          message: 'Invalid category'
+        });
+      }
+
+      query.category = category;
+    }
 
     // Club filter
-    if (clubId) query.clubId = clubId;
+    if (clubId) {
+      if (
+        typeof clubId !== 'string' ||
+        !/^[a-fA-F0-9]{24}$/.test(clubId)
+      ) {
+        return res.status(400).json({
+          message: 'Invalid club ID'
+        });
+      }
 
-    // Search
+      query.clubId = clubId;
+    }
+
+    // Search filter
     if (search) {
-      query.$or = [
-        { title: { $regex: search, $options: 'i' } },
-        { description: { $regex: search, $options: 'i' } },
-        { tags: { $in: [new RegExp(search, 'i')] } }
-      ];
+      if (typeof search !== 'string' || search.length > 100) {
+        return res.status(400).json({
+          message: 'Invalid search query'
+        });
+      }
+
+      const escapedSearch = search.trim().replace(
+        /[.*+?^${}()|[\]\\]/g,
+        '\\$&'
+      );
+
+      if (escapedSearch) {
+        const searchRegex = new RegExp(escapedSearch, 'i');
+
+        conditions.push({
+          $or: [
+            { title: searchRegex },
+            { description: searchRegex },
+            { shortDescription: searchRegex },
+            { tags: searchRegex }
+          ]
+        });
+      }
+    }
+
+    // Prevent conflicting time filters
+    const activeFilters = [upcoming, ongoing, past]
+      .filter(value => value === 'true');
+
+    if (activeFilters.length > 1) {
+      return res.status(400).json({
+        message: 'Select only one event time filter'
+      });
     }
 
     // Upcoming events
     if (upcoming === 'true') {
-      query.eventDate = { $gte: new Date() };
+      query.eventDate = { $gt: now };
     }
 
-    // Past events
-    if (past === 'true') {
-      query.eventDate = { $lt: new Date() };
+    // Ongoing events
+    else if (ongoing === 'true') {
+      query.eventDate = { $lte: now };
+      query.eventEndDate = { $gt: now };
     }
 
-    const events = await Event.find(query)
-      .populate('clubId', 'name logo')
-      .populate('createdBy', 'name')
-      .sort({ eventDate: 1 })
-      .skip((page - 1) * limit)
-      .limit(parseInt(limit));
+    // Completed events
+    else if (past === 'true') {
+      query.eventDate = { $lte: now };
 
-    const total = await Event.countDocuments(query);
+      conditions.push({
+        $or: [
+          { eventEndDate: { $lte: now } },
+          { eventEndDate: null }
+        ]
+      });
+    }
 
-    // Check registration status for logged-in user
-    let eventsWithRegistration = events;
-    if (req.user) {
-      const eventIds = events.map(e => e._id);
+    // Combine search and time conditions
+    if (conditions.length > 0) {
+      query.$and = conditions;
+    }
+
+    // Recent completed events appear first
+    const sortOrder = past === 'true' ? -1 : 1;
+
+    const [events, total] = await Promise.all([
+      Event.find(query)
+        .populate('clubId', 'name logo')
+        .populate('createdBy', 'name')
+        .sort({ eventDate: sortOrder, _id: 1 })
+        .skip((pageNumber - 1) * limitNumber)
+        .limit(limitNumber),
+
+      Event.countDocuments(query)
+    ]);
+
+    // Check registration status
+    const regMap = new Map();
+
+    if (req.user && events.length > 0) {
+      const eventIds = events.map(event => event._id);
+
       const registrations = await Registration.find({
         userId: req.user.userId,
-        eventId: { $in: eventIds }
+        eventId: { $in: eventIds },
+        status: { $in: ['pending', 'confirmed'] }
       }).select('eventId status');
 
-      const regMap = new Map(registrations.map(r => [r.eventId.toString(), r.status]));
-
-      eventsWithRegistration = events.map(event => ({
-        ...event.toObject(),
-        registrationStatus: regMap.get(event._id.toString()) || null
-      }));
+      registrations.forEach(registration => {
+        regMap.set(
+          registration.eventId.toString(),
+          registration.status
+        );
+      });
     }
 
+    // Add event lifecycle status
+    const eventsWithStatus = events.map(event => {
+      const start = new Date(event.eventDate);
+      const end = event.eventEndDate
+        ? new Date(event.eventEndDate)
+        : start;
+
+      let lifecycleStatus;
+
+      if (start > now) {
+        lifecycleStatus = 'upcoming';
+      } else if (end > now) {
+        lifecycleStatus = 'ongoing';
+      } else {
+        lifecycleStatus = 'completed';
+      }
+
+      return {
+        ...event.toObject(),
+        lifecycleStatus,
+        registrationStatus:
+          regMap.get(event._id.toString()) || null
+      };
+    });
+
     res.json({
-      events: eventsWithRegistration,
+      events: eventsWithStatus,
       pagination: {
-        page: parseInt(page),
-        limit: parseInt(limit),
+        page: pageNumber,
+        limit: limitNumber,
         total,
-        pages: Math.ceil(total / limit)
+        pages: Math.ceil(total / limitNumber)
       }
     });
+
   } catch (error) {
-    console.error('Get events error:', error);
-    res.status(500).json({ message: 'Server error', error: error.message });
+    console.error('Get events error:', error.name);
+
+    res.status(500).json({
+      message: 'Unable to fetch events'
+    });
   }
 });
+// @route   GET /api/events/my-events
+// @desc    Get events belonging to the faculty's club
+// @access  Faculty
+router.get('/my-events', [
+  authenticate,
+  authorize(['faculty'])
+], async (req, res) => {
+  try {
+    const faculty = await User.findById(req.user.userId)
+      .select('clubId');
 
+    if (!faculty || !faculty.clubId) {
+      return res.status(400).json({
+        message: 'You are not assigned to any club'
+      });
+    }
+
+    const events = await Event.find({
+      clubId: faculty.clubId
+    })
+      .populate('clubId', 'name logo')
+      .populate('createdBy', 'name')
+      .sort({ eventDate: -1 });
+
+    res.json({
+      events,
+      total: events.length
+    });
+
+  } catch (error) {
+    console.error('Get faculty events error:', error.name);
+
+    res.status(500).json({
+      message: 'Unable to fetch faculty events'
+    });
+  }
+});
 // @route   GET /api/events/:eventId
 // @desc    Get single event details
 // @access  Public
@@ -142,8 +312,28 @@ router.get('/:eventId', optionalAuth, async (req, res) => {
           ticketId: registration.ticketId
         };
 
-        // Can review if attended and event is past
-        canReview = registration.attended && event.eventDate < new Date();
+        // Check review eligibility
+const now = new Date();
+
+const hasEventEnded =
+  event.eventDate <= now &&
+  (event.eventEndDate
+    ? event.eventEndDate <= now
+    : event.status === 'completed');
+
+const hasReviewed = await Review.exists({
+  userId: req.user.userId,
+  eventId
+});
+
+canReview =
+  req.user.role === 'student' &&
+  registration.status === 'confirmed' &&
+  registration.attended === true &&
+  event.isPublished === true &&
+  ['approved', 'completed'].includes(event.status) &&
+  hasEventEnded &&
+  !hasReviewed;
       }
     }
 

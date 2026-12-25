@@ -4,7 +4,7 @@ import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
 import { reviewsAPI } from '../../services/api';
 import type { Review } from '../../types';
-import { Star, Calendar, Loader2, ArrowRight } from 'lucide-react';
+import { Star, Loader2, ArrowRight } from 'lucide-react';
 import { format } from 'date-fns';
 
 export default function MyReviews() {

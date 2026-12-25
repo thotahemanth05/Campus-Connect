@@ -19,7 +19,7 @@ export default function ManageEvents() {
   const fetchEvents = async () => {
     try {
       setLoading(true);
-      const response = await eventsAPI.getEvents({ limit: 100 });
+      const response = await eventsAPI.getMyEvents();
       setEvents(response.data.events || []);
     } catch (error) {
       console.error('Error fetching events:', error);
