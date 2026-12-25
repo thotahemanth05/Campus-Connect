@@ -22,7 +22,10 @@ const userSchema = new mongoose.Schema({
     minlength: 10,
     maxlength: 100,
     trim: true,
-    match: [/^[^\s@]+@[^\s@]+\.[^\s@]+$/, 'Please enter a valid email']
+    match: [
+      /^[^\s@]+@[^\s@]+\.[^\s@]+$/,
+      'Please enter a valid email'
+    ]
   },
   passwordHash: {
     type: String,
@@ -37,18 +40,28 @@ const userSchema = new mongoose.Schema({
     enum: ['pending', 'approved', 'rejected'],
     default: 'pending'
   },
-  // Student-specific fields
+
+  // ==========================
+  // STUDENT FIELDS
+  // ==========================
+
   rollNo: {
     type: String,
     minlength: 10,
     maxlength: 10,
     trim: true,
-    match: [/^(?=.*[A-Za-z])(?=.*\d)[A-Za-z\d]{10}$/, 'Roll number must be 10 alphanumeric characters']
+    match: [
+      /^(?=.*[A-Za-z])(?=.*\d)[A-Za-z\d]{10}$/,
+      'Roll number must be 10 alphanumeric characters'
+    ]
   },
   department: {
     type: String,
     required: true,
-    enum: ['CSE', 'ECE', 'EEE', 'MECH', 'CIVIL', 'IT', 'AIDS', 'CSBS', 'OTHER']
+    enum: [
+      'CSE', 'ECE', 'EEE', 'MECH', 'CIVIL',
+      'IT', 'AIDS', 'CSBS', 'OTHER'
+    ]
   },
   section: {
     type: String,
@@ -66,7 +79,11 @@ const userSchema = new mongoose.Schema({
     min: 1,
     max: 6
   },
-  // Faculty-specific fields
+
+  // ==========================
+  // FACULTY FIELDS
+  // ==========================
+
   facultyId: {
     type: String,
     minlength: 4,
@@ -76,20 +93,35 @@ const userSchema = new mongoose.Schema({
   },
   designation: {
     type: String,
-    enum: ['Assistant Professor', 'Associate Professor', 'HOD', 'Director', 'Principal', 'Lecturer']
+    enum: [
+      'Assistant Professor',
+      'Associate Professor',
+      'HOD',
+      'Director',
+      'Principal',
+      'Lecturer'
+    ]
   },
-  // Club association
+
+  // ==========================
+  // CLUB ASSOCIATION
+  // ==========================
+
   clubId: {
     type: mongoose.Schema.Types.ObjectId,
     ref: 'Club',
     default: null
   },
-  // For coordinators - assigned events
+
   assignedEvents: [{
     type: mongoose.Schema.Types.ObjectId,
     ref: 'Event'
   }],
-  // Account status
+
+  // ==========================
+  // ACCOUNT SECURITY
+  // ==========================
+
   isActive: {
     type: Boolean,
     default: true
@@ -104,48 +136,119 @@ const userSchema = new mongoose.Schema({
   lockUntil: {
     type: Date
   }
+
 }, {
   timestamps: true
 });
 
-// Indexes
-userSchema.index({ rollNo: 1 }, { unique: true, sparse: true });
+// ==========================
+// DATABASE INDEXES
+// ==========================
+
+userSchema.index(
+  { rollNo: 1 },
+  { unique: true, sparse: true }
+);
+
 userSchema.index({ role: 1 });
 userSchema.index({ approvalStatus: 1 });
 userSchema.index({ clubId: 1 });
 
-// Virtual for account lock status
-userSchema.virtual('isLocked').get(function() {
-  return !!(this.lockUntil && this.lockUntil > Date.now());
+// ==========================
+// ACCOUNT LOCK STATUS
+// ==========================
+
+userSchema.virtual('isLocked').get(function () {
+  return !!(
+    this.lockUntil &&
+    this.lockUntil > Date.now()
+  );
 });
 
-// Method to compare password
-userSchema.methods.comparePassword = async function(candidatePassword) {
-  return bcrypt.compare(candidatePassword, this.passwordHash);
+// ==========================
+// PASSWORD VERIFICATION
+// ==========================
+
+userSchema.methods.comparePassword = async function (
+  candidatePassword
+) {
+  return bcrypt.compare(
+    candidatePassword,
+    this.passwordHash
+  );
 };
 
-// Method to increment login attempts
-userSchema.methods.incLoginAttempts = async function() {
-  // Reset if lock has expired
-  if (this.lockUntil && this.lockUntil < Date.now()) {
-    return this.updateOne({
-      $set: { loginAttempts: 1 },
-      $unset: { lockUntil: 1 }
-    });
-  }
-  
-  const updates = { $inc: { loginAttempts: 1 } };
-  
-  // Lock account after 5 failed attempts
-  if (this.loginAttempts + 1 >= 5 && !this.isLocked) {
-    updates.$set = { lockUntil: Date.now() + 2 * 60 * 60 * 1000 }; // 2 hours
-  }
-  
-  return this.updateOne(updates);
+// ==========================
+// ATOMIC LOGIN ATTEMPTS
+// ==========================
+
+userSchema.methods.incLoginAttempts = async function () {
+  const now = new Date();
+
+  const lockUntil = new Date(
+    now.getTime() + 2 * 60 * 60 * 1000
+  );
+
+  return this.constructor.updateOne(
+    {
+      _id: this._id,
+      $or: [
+        { lockUntil: { $exists: false } },
+        { lockUntil: null },
+        { lockUntil: { $lte: now } }
+      ]
+    },
+    [
+      {
+        $set: {
+          loginAttempts: {
+            $cond: [
+              {
+                $and: [
+                  {
+                    $ne: [
+                      { $ifNull: ['$lockUntil', null] },
+                      null
+                    ]
+                  },
+                  {
+                    $lte: ['$lockUntil', now]
+                  }
+                ]
+              },
+              1,
+              {
+                $add: [
+                  { $ifNull: ['$loginAttempts', 0] },
+                  1
+                ]
+              }
+            ]
+          }
+        }
+      },
+      {
+        $set: {
+          lockUntil: {
+            $cond: [
+              { $gte: ['$loginAttempts', 5] },
+              lockUntil,
+              '$$REMOVE'
+            ]
+          }
+        }
+      }
+    ]
+  );
 };
 
-// Static method to hash password
-userSchema.statics.hashPassword = async function(password) {
+// ==========================
+// PASSWORD HASHING
+// ==========================
+
+userSchema.statics.hashPassword = async function (
+  password
+) {
   return bcrypt.hash(password, 12);
 };
 

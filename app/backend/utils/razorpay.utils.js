@@ -1,151 +1,282 @@
 const Razorpay = require('razorpay');
 const crypto = require('crypto');
 
-// Initialize Razorpay
+// ============================
+// CONFIGURATION
+// ============================
+
+const isProduction = () =>
+  process.env.NODE_ENV === 'production' ||
+  process.env.VERCEL === '1';
+
+const isDemoMode = () =>
+  process.env.PAYMENT_MODE === 'demo';
+
+const getTicketSecret = () => {
+  const secret = process.env.TICKET_SECRET;
+
+  if (isProduction()) {
+    if (
+      !secret ||
+      secret.length < 32 ||
+      secret === 'ticket-secret-key'
+    ) {
+      throw new Error('Secure TICKET_SECRET is required');
+    }
+  }
+
+  return secret || 'ticket-secret-key';
+};
+
+// ============================
+// SIGNATURE COMPARISON
+// ============================
+
+const compareSignatures = (expected, received) => {
+  if (
+    typeof expected !== 'string' ||
+    typeof received !== 'string' ||
+    !/^[a-fA-F0-9]{64}$/.test(expected) ||
+    !/^[a-fA-F0-9]{64}$/.test(received)
+  ) {
+    return false;
+  }
+
+  const expectedBuffer = Buffer.from(expected, 'hex');
+  const receivedBuffer = Buffer.from(received, 'hex');
+
+  return crypto.timingSafeEqual(
+    expectedBuffer,
+    receivedBuffer
+  );
+};
+
+// ============================
+// RAZORPAY INITIALIZATION
+// ============================
+
 const getRazorpayInstance = () => {
-  const keyId = process.env.RZP_KEY_ID;
-  const keySecret = process.env.RZP_KEY_SECRET;
-  
-  if (!keyId || !keySecret) {
-    console.warn('Razorpay keys not configured. Payment features will not work.');
+  if (isDemoMode()) {
     return null;
   }
-  
+
+  const keyId = process.env.RZP_KEY_ID;
+  const keySecret = process.env.RZP_KEY_SECRET;
+
+  if (!keyId || !keySecret) {
+    return null;
+  }
+
   return new Razorpay({
     key_id: keyId,
     key_secret: keySecret
   });
 };
 
-// Create order
-const createOrder = async (amount, currency = 'INR', receipt, notes = {}) => {
+// ============================
+// CREATE ORDER
+// ============================
+
+const createOrder = async (
+  amount,
+  currency = 'INR',
+  receipt,
+  notes = {}
+) => {
+  const razorpay = getRazorpayInstance();
+
+  if (!razorpay) {
+    throw new Error('Razorpay is unavailable');
+  }
+
+  if (!Number.isFinite(amount) || amount <= 0) {
+    throw new Error('Invalid payment amount');
+  }
+
   try {
-    const razorpay = getRazorpayInstance();
-    
-    if (!razorpay) {
-      throw new Error('Razorpay not configured');
-    }
-    
-    const options = {
-      amount: amount * 100, // Razorpay expects amount in paise
+    return await razorpay.orders.create({
+      amount: Math.round(amount * 100),
       currency,
       receipt,
       notes,
-      payment_capture: 1 // Auto capture
-    };
-    
-    const order = await razorpay.orders.create(options);
-    return order;
+      payment_capture: 1
+    });
   } catch (error) {
-    console.error('Razorpay create order error:', error);
+    console.error('Razorpay order creation failed');
     throw error;
   }
 };
 
-// Verify payment signature
-const verifyPaymentSignature = (orderId, paymentId, signature) => {
-  const keySecret = process.env.RZP_KEY_SECRET;
-  
-  if (!keySecret) {
-    console.warn('Razorpay key secret not configured');
+// ============================
+// PAYMENT SIGNATURE
+// ============================
+
+const verifyPaymentSignature = (
+  orderId,
+  paymentId,
+  signature
+) => {
+  if (isDemoMode()) {
     return false;
   }
-  
-  const body = orderId + '|' + paymentId;
+
+  const keySecret = process.env.RZP_KEY_SECRET;
+
+  if (
+    !keySecret ||
+    typeof orderId !== 'string' ||
+    typeof paymentId !== 'string' ||
+    !orderId ||
+    !paymentId
+  ) {
+    return false;
+  }
+
   const expectedSignature = crypto
     .createHmac('sha256', keySecret)
-    .update(body)
+    .update(`${orderId}|${paymentId}`)
     .digest('hex');
-  
-  return expectedSignature === signature;
+
+  return compareSignatures(
+    expectedSignature,
+    signature
+  );
 };
 
-// Verify webhook signature
+// ============================
+// WEBHOOK SIGNATURE
+// ============================
+
 const verifyWebhookSignature = (body, signature) => {
-  const keySecret = process.env.RZP_KEY_SECRET;
-  
-  if (!keySecret) {
-    console.warn('Razorpay key secret not configured');
+  if (isDemoMode()) {
     return false;
   }
-  
+
+  const webhookSecret = process.env.RZP_WEBHOOK_SECRET;
+
+  if (
+    !webhookSecret ||
+    (!Buffer.isBuffer(body) && typeof body !== 'string')
+  ) {
+    return false;
+  }
+
   const expectedSignature = crypto
-    .createHmac('sha256', keySecret)
+    .createHmac('sha256', webhookSecret)
     .update(body)
     .digest('hex');
-  
-  return expectedSignature === signature;
+
+  return compareSignatures(
+    expectedSignature,
+    signature
+  );
 };
 
-// Fetch payment details
+// ============================
+// FETCH PAYMENT
+// ============================
+
 const fetchPayment = async (paymentId) => {
+  const razorpay = getRazorpayInstance();
+
+  if (!razorpay) {
+    throw new Error('Razorpay is unavailable');
+  }
+
   try {
-    const razorpay = getRazorpayInstance();
-    
-    if (!razorpay) {
-      throw new Error('Razorpay not configured');
-    }
-    
-    const payment = await razorpay.payments.fetch(paymentId);
-    return payment;
+    return await razorpay.payments.fetch(paymentId);
   } catch (error) {
-    console.error('Razorpay fetch payment error:', error);
+    console.error('Razorpay payment fetch failed');
     throw error;
   }
 };
 
-// Process refund
+// ============================
+// PROCESS REFUND
+// ============================
+
 const processRefund = async (paymentId, amount = null) => {
+  const razorpay = getRazorpayInstance();
+
+  if (!razorpay) {
+    throw new Error('Razorpay is unavailable');
+  }
+
+  const options = {};
+
+  if (amount !== null) {
+    if (!Number.isFinite(amount) || amount <= 0) {
+      throw new Error('Invalid refund amount');
+    }
+
+    options.amount = Math.round(amount * 100);
+  }
+
   try {
-    const razorpay = getRazorpayInstance();
-    
-    if (!razorpay) {
-      throw new Error('Razorpay not configured');
-    }
-    
-    const options = {};
-    if (amount) {
-      options.amount = amount * 100; // Convert to paise
-    }
-    
-    const refund = await razorpay.payments.refund(paymentId, options);
-    return refund;
+    return await razorpay.payments.refund(
+      paymentId,
+      options
+    );
   } catch (error) {
-    console.error('Razorpay refund error:', error);
+    console.error('Razorpay refund failed');
     throw error;
   }
 };
 
-// Generate QR code data for ticket
-const generateTicketQRData = (ticketId, registrationId, eventId) => {
+// ============================
+// GENERATE QR TICKET
+// ============================
+
+const generateTicketQRData = (
+  ticketId,
+  registrationId,
+  eventId
+) => {
   const data = JSON.stringify({
     ticketId,
     registrationId,
     eventId,
     timestamp: Date.now()
   });
-  
-  // Sign the data with a secret
+
   const signature = crypto
-    .createHmac('sha256', process.env.TICKET_SECRET || 'ticket-secret-key')
+    .createHmac('sha256', getTicketSecret())
     .update(data)
     .digest('hex');
-  
+
   return {
     data,
     signature
   };
 };
 
-// Verify QR code data
+// ============================
+// VERIFY QR TICKET
+// ============================
+
 const verifyTicketQRData = (data, signature) => {
+  if (
+    typeof data !== 'string' ||
+    typeof signature !== 'string' ||
+    !/^[a-fA-F0-9]{64}$/.test(signature)
+  ) {
+    return false;
+  }
+
   const expectedSignature = crypto
-    .createHmac('sha256', process.env.TICKET_SECRET || 'ticket-secret-key')
+    .createHmac('sha256', getTicketSecret())
     .update(data)
     .digest('hex');
-  
-  return expectedSignature === signature;
+
+  return compareSignatures(
+    expectedSignature,
+    signature
+  );
 };
+
+// ============================
+// EXPORTS
+// ============================
 
 module.exports = {
   getRazorpayInstance,

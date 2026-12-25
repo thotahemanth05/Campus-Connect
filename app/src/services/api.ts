@@ -33,6 +33,9 @@ api.interceptors.response.use(
   (response) => response,
   async (error) => {
     const originalRequest = error.config;
+    if (!originalRequest) {
+  return Promise.reject(error);
+}
 
     if (
       error.response?.status === 401 &&
@@ -118,18 +121,23 @@ export const authAPI = {
   forgotPassword: (email: string) =>
     api.post('/auth/forgot-password', { email }),
 
-  resetPassword: (data: {
-    userId: string;
-    otp: string;
-    newPassword: string;
-  }) => api.post('/auth/reset-password', data),
+resetPassword: (data: {
+  email: string;
+  otp: string;
+  newPassword: string;
+}) => api.post('/auth/reset-password', data),
 
-  logout: () => {
+logout: async () => {
+  try {
+    return await api.post('/auth/logout');
+  } finally {
     localStorage.removeItem('accessToken');
     localStorage.removeItem('refreshToken');
     localStorage.removeItem('user');
-    return api.post('/auth/logout');
-  },
+
+    delete api.defaults.headers.common['Authorization'];
+  }
+},
 
   me: () => api.get('/auth/me'),
 };

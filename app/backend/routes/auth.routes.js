@@ -1,56 +1,242 @@
+
 const express = require('express');
+const mongoose = require('mongoose');
 const { body, validationResult } = require('express-validator');
-const router = express.Router();
+
 const { User, OTP } = require('../models');
-const { generateTokens, verifyRefreshToken } = require('../utils/jwt.utils');
-const { sendOTPEmail, sendApprovalEmail } = require('../utils/email.service');
+const {
+  generateTokens,
+  verifyRefreshToken
+} = require('../utils/jwt.utils');
+
+const { sendOTPEmail } = require('../utils/email.service');
 const { logAction, auditActions } = require('../utils/audit.utils');
 const { authenticate } = require('../middleware/auth.middleware');
 
-// Validation middleware
+const router = express.Router();
+
+const departments = [
+  'CSE', 'ECE', 'EEE', 'MECH', 'CIVIL',
+  'IT', 'AIDS', 'CSBS', 'OTHER'
+];
+
+const designations = [
+  'Assistant Professor',
+  'Associate Professor',
+  'HOD',
+  'Director',
+  'Principal',
+  'Lecturer'
+];
+
+// ==========================
+// VALIDATION HELPERS
+// ==========================
+
 const handleValidationErrors = (req, res, next) => {
   const errors = validationResult(req);
+
   if (!errors.isEmpty()) {
-    return res.status(400).json({ errors: errors.array() });
+    const safeErrors = errors.array().map(error => ({
+      type: error.type,
+      path: error.path,
+      msg: error.msg
+    }));
+
+    return res.status(400).json({
+      message: safeErrors[0].msg,
+      errors: safeErrors
+    });
   }
+
   next();
 };
 
-// @route   POST /api/auth/signup-student
-// @desc    Register a new student
-// @access  Public
-router.post('/signup-student', [
-  body('name').trim().isLength({ min: 3, max: 50 }).withMessage('Name must be 3-50 characters'),
-  body('email').isEmail().withMessage('Please provide a valid email')
-    .matches(/@mlritm\.ac\.in$/).withMessage('Please use your college email (@mlritm.ac.in)'),
-  body('password').isLength({ min: 6 }).withMessage('Password must be at least 6 characters'),
-  body('rollNo').matches(/^(?=.*[A-Za-z])(?=.*\d)[A-Za-z\d]{10}$/).withMessage('Roll number must be 10 alphanumeric characters'),
-  body('department').isIn(['CSE', 'ECE', 'EEE', 'MECH', 'CIVIL', 'IT', 'AIDS', 'CSBS', 'OTHER']).withMessage('Invalid department'),
-  body('section').trim().isLength({ min: 1, max: 5 }).withMessage('Section is required'),
-  body('yearOfAdmission').isInt({ min: 2000, max: 2030 }).withMessage('Invalid year of admission'),
-  body('currentYear').isInt({ min: 1, max: 6 }).withMessage('Current year must be 1-6'),
-  handleValidationErrors
-], async (req, res) => {
+const emailValidator = () =>
+  body('email')
+    .isString()
+    .bail()
+    .trim()
+    .isLength({ min: 10, max: 100 })
+    .isEmail()
+    .withMessage('Please provide a valid email')
+    .customSanitizer(value => value.toLowerCase());
+
+const collegeEmailValidator = () =>
+  emailValidator()
+    .matches(/@mlritm\.ac\.in$/)
+    .withMessage(
+      'Please use your college email (@mlritm.ac.in)'
+    );
+
+const passwordValidator = (field = 'password') =>
+  body(field)
+    .isString()
+    .bail()
+    .isLength({ min: 6 })
+    .withMessage('Password must be at least 6 characters')
+    .custom(value => {
+      if (Buffer.byteLength(value, 'utf8') > 72) {
+        throw new Error('Password is too long');
+      }
+      return true;
+    });
+
+const otpValidator = () =>
+  body('otp')
+    .isString()
+    .bail()
+    .matches(/^\d{6}$/)
+    .withMessage('OTP must contain exactly 6 digits');
+
+const userIdValidator = () =>
+  body('userId')
+    .isString()
+    .bail()
+    .isMongoId()
+    .withMessage('Valid user ID required');
+
+// ==========================
+// ERROR HANDLING
+// ==========================
+
+const handleRouteError = (error, res, next) => {
+  if (error.code === 'OTP_COOLDOWN') {
+    res.set(
+      'Retry-After',
+      String(error.retryAfter || 60)
+    );
+
+    return res.status(429).json({
+      message: error.message,
+      code: 'OTP_COOLDOWN',
+      retryAfter: error.retryAfter || 60
+    });
+  }
+
+  return next(error);
+};
+
+// ==========================
+// OTP EMAIL HELPER
+// ==========================
+
+const issueOTP = async (user, type) => {
+  const { plainOTP } = await OTP.createOTP(
+    user._id,
+    user.email,
+    type
+  );
+
+  const result = await sendOTPEmail(
+    user.email,
+    plainOTP,
+    type
+  );
+
+  return result?.success === true;
+};
+
+const registrationResponse = async (user, res) => {
+  let otpSent = false;
+
   try {
-    const { name, email, password, rollNo, department, section, yearOfAdmission, currentYear } = req.body;
+    otpSent = await issueOTP(
+      user,
+      'email_verification'
+    );
+  } catch (error) {
+    console.error(
+      'Registration OTP error:',
+      error.code || error.name
+    );
+  }
 
-    // Check if email exists
-    const existingEmail = await User.findOne({ email });
-    if (existingEmail) {
-      return res.status(400).json({ message: 'Email already registered' });
+  return res.status(201).json({
+    message: otpSent
+      ? 'Registration successful. Check your email for the OTP.'
+      : 'Account created. Please request a new OTP after 60 seconds.',
+    userId: user._id,
+    email: user.email,
+    otpSent
+  });
+};
+
+// ==========================
+// STUDENT SIGNUP
+// ==========================
+
+router.post('/signup-student', [
+  body('name')
+    .isString()
+    .bail()
+    .trim()
+    .isLength({ min: 3, max: 50 })
+    .withMessage('Name must be 3-50 characters'),
+
+  collegeEmailValidator(),
+  passwordValidator(),
+
+  body('rollNo')
+    .isString()
+    .bail()
+    .trim()
+    .matches(/^(?=.*[A-Za-z])(?=.*\d)[A-Za-z\d]{10}$/)
+    .withMessage(
+      'Roll number must be 10 alphanumeric characters'
+    ),
+
+  body('department')
+    .isIn(departments)
+    .withMessage('Invalid department'),
+
+  body('section')
+    .isString()
+    .bail()
+    .trim()
+    .isLength({ min: 1, max: 5 })
+    .withMessage('Section is required'),
+
+  body('yearOfAdmission')
+    .isInt({ min: 2000, max: 2030 })
+    .withMessage('Invalid year of admission'),
+
+  body('currentYear')
+    .isInt({ min: 1, max: 6 })
+    .withMessage('Current year must be 1-6'),
+
+  handleValidationErrors
+
+], async (req, res, next) => {
+  try {
+    const {
+      name,
+      email,
+      password,
+      rollNo,
+      department,
+      section,
+      yearOfAdmission,
+      currentYear
+    } = req.body;
+
+    if (await User.exists({ email })) {
+      return res.status(400).json({
+        message: 'Email already registered'
+      });
     }
 
-    // Check if roll number exists
-    const existingRollNo = await User.findOne({ rollNo });
-    if (existingRollNo) {
-      return res.status(400).json({ message: 'Roll number already registered' });
+    if (await User.exists({ rollNo })) {
+      return res.status(400).json({
+        message: 'Roll number already registered'
+      });
     }
 
-    // Hash password
-    const passwordHash = await User.hashPassword(password);
+    const passwordHash = await User.hashPassword(
+      password
+    );
 
-    // Create user
-    const user = new User({
+    const user = await User.create({
       role: 'student',
       name,
       email,
@@ -64,56 +250,73 @@ router.post('/signup-student', [
       emailVerified: false
     });
 
-    await user.save();
+    return await registrationResponse(user, res);
 
-    // Generate and send OTP
-    const { otpDoc, plainOTP } = await OTP.createOTP(user._id, email, 'email_verification');
-    await sendOTPEmail(email, plainOTP, 'email_verification');
-
-    res.status(201).json({
-      message: 'Student registered successfully. Please verify your email with the OTP sent.',
-      userId: user._id,
-      email: user.email
-    });
   } catch (error) {
-    console.error('Student signup error:', error);
-    res.status(500).json({ message: 'Server error during registration', error: error.message });
+    return handleRouteError(error, res, next);
   }
 });
 
-// @route   POST /api/auth/signup-faculty
-// @desc    Register a new faculty member
-// @access  Public
+// ==========================
+// FACULTY SIGNUP
+// ==========================
+
 router.post('/signup-faculty', [
-  body('name').trim().isLength({ min: 3, max: 50 }).withMessage('Name must be 3-50 characters'),
-  body('email').isEmail().withMessage('Please provide a valid email')
-    .matches(/@mlritm\.ac\.in$/).withMessage('Please use your college email (@mlritm.ac.in)'),
-  body('password').isLength({ min: 6 }).withMessage('Password must be at least 6 characters'),
-  body('facultyId').trim().isLength({ min: 4, max: 20 }).withMessage('Faculty ID must be 4-20 characters'),
-  body('department').isIn(['CSE', 'ECE', 'EEE', 'MECH', 'CIVIL', 'IT', 'AIDS', 'CSBS', 'OTHER']).withMessage('Invalid department'),
-  body('designation').isIn(['Assistant Professor', 'Associate Professor', 'HOD', 'Director', 'Principal', 'Lecturer']).withMessage('Invalid designation'),
+  body('name')
+    .isString()
+    .bail()
+    .trim()
+    .isLength({ min: 3, max: 50 })
+    .withMessage('Name must be 3-50 characters'),
+
+  collegeEmailValidator(),
+  passwordValidator(),
+
+  body('facultyId')
+    .isString()
+    .bail()
+    .trim()
+    .isLength({ min: 4, max: 20 })
+    .withMessage('Faculty ID must be 4-20 characters'),
+
+  body('department')
+    .isIn(departments)
+    .withMessage('Invalid department'),
+
+  body('designation')
+    .isIn(designations)
+    .withMessage('Invalid designation'),
+
   handleValidationErrors
-], async (req, res) => {
+
+], async (req, res, next) => {
   try {
-    const { name, email, password, facultyId, department, designation } = req.body;
+    const {
+      name,
+      email,
+      password,
+      facultyId,
+      department,
+      designation
+    } = req.body;
 
-    // Check if email exists
-    const existingEmail = await User.findOne({ email });
-    if (existingEmail) {
-      return res.status(400).json({ message: 'Email already registered' });
+    if (await User.exists({ email })) {
+      return res.status(400).json({
+        message: 'Email already registered'
+      });
     }
 
-    // Check if faculty ID exists
-    const existingFacultyId = await User.findOne({ facultyId });
-    if (existingFacultyId) {
-      return res.status(400).json({ message: 'Faculty ID already registered' });
+    if (await User.exists({ facultyId })) {
+      return res.status(400).json({
+        message: 'Faculty ID already registered'
+      });
     }
 
-    // Hash password
-    const passwordHash = await User.hashPassword(password);
+    const passwordHash = await User.hashPassword(
+      password
+    );
 
-    // Create user
-    const user = new User({
+    const user = await User.create({
       role: 'faculty',
       name,
       email,
@@ -125,136 +328,187 @@ router.post('/signup-faculty', [
       emailVerified: false
     });
 
-    await user.save();
+    return await registrationResponse(user, res);
 
-    // Generate and send OTP
-    const { otpDoc, plainOTP } = await OTP.createOTP(user._id, email, 'email_verification');
-    await sendOTPEmail(email, plainOTP, 'email_verification');
-
-    res.status(201).json({
-      message: 'Faculty registered successfully. Please verify your email with the OTP sent.',
-      userId: user._id,
-      email: user.email
-    });
   } catch (error) {
-    console.error('Faculty signup error:', error);
-    res.status(500).json({ message: 'Server error during registration', error: error.message });
+    return handleRouteError(error, res, next);
   }
 });
 
-// @route   POST /api/auth/verify-otp
-// @desc    Verify OTP
-// @access  Public
+// ==========================
+// VERIFY EMAIL OTP
+// ==========================
+
 router.post('/verify-otp', [
-  body('userId').isMongoId().withMessage('Valid user ID required'),
-  body('otp').isLength({ min: 6, max: 6 }).isNumeric().withMessage('OTP must be 6 digits'),
+  userIdValidator(),
+  otpValidator(),
   handleValidationErrors
-], async (req, res) => {
+
+], async (req, res, next) => {
   try {
     const { userId, otp } = req.body;
 
-    // Find user
     const user = await User.findById(userId);
-    if (!user) {
-      return res.status(404).json({ message: 'User not found' });
-    }
 
-    // Find OTP
-    const otpRecord = await OTP.findOne({ userId, type: 'email_verification' });
-    if (!otpRecord) {
-      return res.status(400).json({ message: 'OTP not found or expired' });
-    }
-
-    // Verify OTP
-    const result = await otpRecord.verifyOTP(otp);
-
-    if (!result.valid) {
-      return res.status(400).json({ message: result.message });
-    }
-
-    // Mark email as verified
-    user.emailVerified = true;
-    await user.save();
-
-    res.json({
-      message: 'Email verified successfully. Please wait for admin approval.',
-      emailVerified: true
-    });
-  } catch (error) {
-    console.error('OTP verification error:', error);
-    res.status(500).json({ message: 'Server error during OTP verification', error: error.message });
-  }
-});
-
-// @route   POST /api/auth/resend-otp
-// @desc    Resend OTP
-// @access  Public
-router.post('/resend-otp', [
-  body('userId').isMongoId().withMessage('Valid user ID required'),
-  handleValidationErrors
-], async (req, res) => {
-  try {
-    const { userId } = req.body;
-
-    const user = await User.findById(userId);
-    if (!user) {
-      return res.status(404).json({ message: 'User not found' });
-    }
-
-    if (user.emailVerified) {
-      return res.status(400).json({ message: 'Email already verified' });
-    }
-
-    // Create new OTP
-    const { otpDoc, plainOTP } = await OTP.createOTP(user._id, user.email, 'email_verification');
-    await sendOTPEmail(user.email, plainOTP, 'email_verification');
-
-    res.json({ message: 'OTP resent successfully' });
-  } catch (error) {
-    console.error('Resend OTP error:', error);
-    res.status(500).json({ message: 'Server error', error: error.message });
-  }
-});
-
-// @route   POST /api/auth/login
-// @desc    Login user
-// @access  Public
-router.post('/login', [
-  body('email').isEmail().withMessage('Please provide a valid email'),
-  body('password').notEmpty().withMessage('Password is required'),
-  handleValidationErrors
-], async (req, res) => {
-  try {
-    const { email, password } = req.body;
-
-    // Find user
-    const user = await User.findOne({ email });
-    if (!user) {
-      return res.status(401).json({ message: 'Invalid credentials' });
-    }
-
-    // Check if account is locked
-    if (user.isLocked) {
-      return res.status(401).json({ message: 'Account is temporarily locked. Please try again later.' });
-    }
-
-    // Verify password
-    const isMatch = await user.comparePassword(password);
-    if (!isMatch) {
-      await user.incLoginAttempts();
-      return res.status(401).json({ message: 'Invalid credentials' });
-    }
-
-    // Check email verification
-    if (!user.emailVerified) {
-      return res.status(401).json({
-        message: 'Email not verified. Please verify your email first.',
-        code: 'EMAIL_NOT_VERIFIED',
-        userId: user._id
+    if (!user || !user.isActive) {
+      return res.status(404).json({
+        message: 'User not found or inactive'
       });
     }
 
-    // Check approval status
+    if (user.emailVerified) {
+      return res.json({
+        message: 'Email already verified',
+        emailVerified: true
+      });
+    }
+
+    const otpRecord = await OTP.findOne({
+      userId,
+      email: user.email,
+      type: 'email_verification'
+    });
+
+    if (!otpRecord) {
+      return res.status(400).json({
+        message: 'OTP not found or expired'
+      });
+    }
+
+    const result = await otpRecord.verifyOTP(otp);
+
+    if (!result.valid) {
+      return res.status(400).json({
+        message: result.message,
+        remainingAttempts: result.remainingAttempts
+      });
+    }
+
+    user.emailVerified = true;
+    await user.save();
+
+    return res.json({
+      message: 'Email verified successfully. Please wait for admin approval.',
+      emailVerified: true
+    });
+
+  } catch (error) {
+    return handleRouteError(error, res, next);
+  }
+});
+
+// ==========================
+// RESEND OTP
+// ==========================
+
+router.post('/resend-otp', [
+  userIdValidator(),
+  handleValidationErrors
+
+], async (req, res, next) => {
+  try {
+    const user = await User.findById(
+      req.body.userId
+    );
+
+    if (!user || !user.isActive) {
+      return res.status(404).json({
+        message: 'User not found or inactive'
+      });
+    }
+
+    if (user.emailVerified) {
+      return res.status(400).json({
+        message: 'Email already verified'
+      });
+    }
+
+    const otpSent = await issueOTP(
+      user,
+      'email_verification'
+    );
+
+    if (!otpSent) {
+      return res.status(503).json({
+        message: 'Unable to send OTP. Please try again after 60 seconds.',
+        code: 'OTP_DELIVERY_FAILED'
+      });
+    }
+
+    return res.json({
+      message: 'OTP sent successfully. Check your email.',
+      otpSent: true
+    });
+
+  } catch (error) {
+    return handleRouteError(error, res, next);
+  }
+});
+
+// ==========================
+// LOGIN
+// ==========================
+
+router.post('/login', [
+  emailValidator(),
+
+  body('password')
+    .isString()
+    .bail()
+    .notEmpty()
+    .withMessage('Password is required')
+    .custom(value => Buffer.byteLength(value, 'utf8') <= 72)
+    .withMessage('Invalid password'),
+
+  handleValidationErrors
+
+], async (req, res, next) => {
+  try {
+    const { email, password } = req.body;
+
+    const user = await User.findOne({ email });
+
+    if (!user) {
+      return res.status(401).json({
+        message: 'Invalid credentials'
+      });
+    }
+
+    if (user.isLocked) {
+      return res.status(401).json({
+        message: 'Account is temporarily locked. Please try again later.',
+        code: 'ACCOUNT_LOCKED'
+      });
+    }
+
+    const isMatch = await user.comparePassword(
+      password
+    );
+
+    if (!isMatch) {
+      await user.incLoginAttempts();
+
+      return res.status(401).json({
+        message: 'Invalid credentials'
+      });
+    }
+
+    if (!user.isActive) {
+      return res.status(403).json({
+        message: 'Account has been deactivated.',
+        code: 'ACCOUNT_INACTIVE'
+      });
+    }
+
+    if (!user.emailVerified) {
+      return res.status(401).json({
+        message: 'Please verify your email first.',
+        code: 'EMAIL_NOT_VERIFIED',
+        userId: user._id,
+        email: user.email
+      });
+    }
+
     if (user.approvalStatus === 'pending') {
       return res.status(401).json({
         message: 'Account pending admin approval.',
@@ -262,206 +516,338 @@ router.post('/login', [
       });
     }
 
-    if (user.approvalStatus === 'rejected') {
+    if (user.approvalStatus !== 'approved') {
       return res.status(401).json({
         message: 'Account has been rejected. Please contact admin.',
         code: 'ACCOUNT_REJECTED'
       });
     }
 
-    // Reset login attempts
-    if (user.loginAttempts > 0) {
-      user.loginAttempts = 0;
-      user.lockUntil = undefined;
-      await user.save();
+    const now = new Date();
+
+    const updatedUser = await User.findOneAndUpdate(
+      {
+        _id: user._id,
+        passwordHash: user.passwordHash,
+        isActive: true,
+        emailVerified: true,
+        approvalStatus: 'approved',
+        $or: [
+          { lockUntil: { $exists: false } },
+          { lockUntil: null },
+          { lockUntil: { $lte: now } }
+        ]
+      },
+      {
+        $set: {
+          loginAttempts: 0,
+          lastLogin: now
+        },
+        $unset: {
+          lockUntil: ''
+        }
+      },
+      { new: true }
+    );
+
+    if (!updatedUser) {
+      return res.status(401).json({
+        message: 'Unable to log in. Please try again.'
+      });
     }
 
-    // Update last login
-    user.lastLogin = new Date();
-    await user.save();
+    const tokens = generateTokens(updatedUser);
 
-    // Generate tokens
-    const tokens = generateTokens(user);
+    await logAction(
+      auditActions.USER_LOGIN,
+      {
+        userId: updatedUser._id,
+        role: updatedUser.role
+      },
+      {
+        ipAddress: req.ip,
+        userAgent: req.get('user-agent')
+      }
+    );
 
-    // Log action
-    await logAction(auditActions.USER_LOGIN, {
-      userId: user._id,
-      role: user.role
-    }, {
-      ipAddress: req.ip,
-      userAgent: req.get('user-agent')
-    });
-
-    res.json({
+    return res.json({
       message: 'Login successful',
       user: {
-        id: user._id,
-        name: user.name,
-        email: user.email,
-        role: user.role,
-        department: user.department,
-        clubId: user.clubId ? (typeof user.clubId === 'object' ? user.clubId._id || user.clubId.id : user.clubId) : null,
-        approvalStatus: user.approvalStatus
+        id: updatedUser._id,
+        name: updatedUser.name,
+        email: updatedUser.email,
+        role: updatedUser.role,
+        department: updatedUser.department,
+        clubId: updatedUser.clubId || null,
+        approvalStatus: updatedUser.approvalStatus
       },
       ...tokens
     });
+
   } catch (error) {
-    console.error('Login error:', error);
-    res.status(500).json({ message: 'Server error during login', error: error.message });
+    return handleRouteError(error, res, next);
   }
 });
 
-// @route   POST /api/auth/refresh
-// @desc    Refresh access token
-// @access  Public (with refresh token)
-router.post('/refresh', async (req, res) => {
+// ==========================
+// REFRESH TOKEN
+// ==========================
+
+router.post('/refresh', async (req, res, next) => {
   try {
     const { refreshToken } = req.body;
 
-    if (!refreshToken) {
-      return res.status(401).json({ message: 'Refresh token required' });
+    if (
+      typeof refreshToken !== 'string' ||
+      !refreshToken.trim()
+    ) {
+      return res.status(401).json({
+        message: 'Refresh token required'
+      });
     }
 
-    // Verify refresh token
-    const decoded = verifyRefreshToken(refreshToken);
+    const decoded = verifyRefreshToken(
+      refreshToken
+    );
 
-    if (decoded.type !== 'refresh') {
-      return res.status(401).json({ message: 'Invalid refresh token' });
+    if (!mongoose.isValidObjectId(decoded.userId)) {
+      return res.status(401).json({
+        message: 'Invalid refresh token'
+      });
     }
 
-    // Find user
-    const user = await User.findById(decoded.userId);
-    if (!user || !user.isActive) {
-      return res.status(401).json({ message: 'User not found or inactive' });
+    const user = await User.findById(
+      decoded.userId
+    );
+
+    if (
+      !user ||
+      !user.isActive ||
+      user.isLocked ||
+      !user.emailVerified ||
+      user.approvalStatus !== 'approved'
+    ) {
+      return res.status(401).json({
+        message: 'Account is not eligible for access',
+        code: 'ACCOUNT_UNAVAILABLE'
+      });
     }
 
-    // Generate new tokens
-    const tokens = generateTokens(user);
-
-    res.json({
+    return res.json({
       message: 'Token refreshed successfully',
-      ...tokens
+      ...generateTokens(user)
     });
+
   } catch (error) {
     if (error.name === 'TokenExpiredError') {
-      return res.status(401).json({ message: 'Refresh token expired', code: 'REFRESH_EXPIRED' });
+      return res.status(401).json({
+        message: 'Refresh token expired',
+        code: 'REFRESH_EXPIRED'
+      });
     }
-    if (error.name === 'JsonWebTokenError') {
-      return res.status(401).json({ message: 'Invalid refresh token' });
+
+    if (
+      error.name === 'JsonWebTokenError' ||
+      error.name === 'NotBeforeError'
+    ) {
+      return res.status(401).json({
+        message: 'Invalid refresh token'
+      });
     }
-    console.error('Token refresh error:', error);
-    res.status(500).json({ message: 'Server error', error: error.message });
+
+    return next(error);
   }
 });
 
-// @route   POST /api/auth/forgot-password
-// @desc    Send password reset OTP
-// @access  Public
+// ==========================
+// FORGOT PASSWORD
+// ==========================
+
 router.post('/forgot-password', [
-  body('email').isEmail().withMessage('Please provide a valid email'),
+  emailValidator(),
   handleValidationErrors
-], async (req, res) => {
-  try {
-    const { email } = req.body;
 
-    const user = await User.findOne({ email });
-    if (!user) {
-      // Don't reveal if email exists
-      return res.json({ message: 'If the email exists, a reset OTP has been sent.' });
+], async (req, res, next) => {
+  try {
+    const genericMessage =
+      'If an eligible account exists, a reset OTP will be sent. Check your email and wait 60 seconds before requesting another OTP.';
+
+    const user = await User.findOne({
+      email: req.body.email,
+      isActive: true,
+      emailVerified: true
+    });
+
+    if (user) {
+      try {
+        const otpSent = await issueOTP(
+          user,
+          'password_reset'
+        );
+
+        if (!otpSent) {
+          console.warn('Password reset email delivery failed');
+        }
+
+      } catch (error) {
+        if (error.code !== 'OTP_COOLDOWN') {
+          console.error(
+            'Password reset OTP error:',
+            error.code || error.name
+          );
+        }
+      }
     }
 
-    // Generate and send OTP
-    const { otpDoc, plainOTP } = await OTP.createOTP(user._id, email, 'password_reset');
-    await sendOTPEmail(email, plainOTP, 'password_reset');
-
-    res.json({
-      message: 'If the email exists, a reset OTP has been sent.',
-      userId: user._id
+    // Same response regardless of account existence
+    return res.json({
+      message: genericMessage
     });
+
   } catch (error) {
-    console.error('Forgot password error:', error);
-    res.status(500).json({ message: 'Server error', error: error.message });
+    return next(error);
   }
 });
 
-// @route   POST /api/auth/reset-password
-// @desc    Reset password with OTP
-// @access  Public
+// ==========================
+// RESET PASSWORD
+// ==========================
+
 router.post('/reset-password', [
-  body('userId').isMongoId().withMessage('Valid user ID required'),
-  body('otp').isLength({ min: 6, max: 6 }).isNumeric().withMessage('OTP must be 6 digits'),
-  body('newPassword').isLength({ min: 6 }).withMessage('New password must be at least 6 characters'),
+  emailValidator(),
+  otpValidator(),
+  passwordValidator('newPassword'),
   handleValidationErrors
-], async (req, res) => {
+
+], async (req, res, next) => {
   try {
-    const { userId, otp, newPassword } = req.body;
+    const { email, otp, newPassword } = req.body;
 
-    const user = await User.findById(userId);
+    const invalidMessage =
+      'Invalid or expired OTP. Please request a new OTP.';
+
+    const user = await User.findOne({
+      email,
+      isActive: true,
+      emailVerified: true
+    });
+
     if (!user) {
-      return res.status(404).json({ message: 'User not found' });
+      return res.status(400).json({
+        message: invalidMessage
+      });
     }
 
-    // Find OTP
-    const otpRecord = await OTP.findOne({ userId, type: 'password_reset' });
+    const otpRecord = await OTP.findOne({
+      userId: user._id,
+      email: user.email,
+      type: 'password_reset'
+    });
+
     if (!otpRecord) {
-      return res.status(400).json({ message: 'OTP not found or expired' });
+      return res.status(400).json({
+        message: invalidMessage
+      });
     }
 
-    // Verify OTP
     const result = await otpRecord.verifyOTP(otp);
 
     if (!result.valid) {
-      return res.status(400).json({ message: result.message });
+      return res.status(400).json({
+        message: invalidMessage
+      });
     }
 
-    // Update password
-    user.passwordHash = await User.hashPassword(newPassword);
-    await user.save();
+    const passwordHash = await User.hashPassword(
+      newPassword
+    );
 
-    res.json({ message: 'Password reset successfully' });
-  } catch (error) {
-    console.error('Reset password error:', error);
-    res.status(500).json({ message: 'Server error', error: error.message });
-  }
-});
+    const updated = await User.updateOne(
+      {
+        _id: user._id,
+        email,
+        isActive: true,
+        emailVerified: true
+      },
+      {
+        $set: {
+          passwordHash,
+          loginAttempts: 0
+        },
+        $unset: {
+          lockUntil: ''
+        }
+      }
+    );
 
-// @route   POST /api/auth/logout
-// @desc    Logout user (client-side token removal)
-// @access  Private
-router.post('/logout', authenticate, async (req, res) => {
-  try {
-    await logAction(auditActions.USER_LOGOUT, {
-      userId: req.user.userId,
-      role: req.user.role
-    }, {
-      ipAddress: req.ip,
-      userAgent: req.get('user-agent')
+    if (updated.matchedCount !== 1) {
+      return res.status(400).json({
+        message: 'Unable to reset password'
+      });
+    }
+
+    return res.json({
+      message: 'Password reset successfully. Please log in.'
     });
 
-    res.json({ message: 'Logged out successfully' });
   } catch (error) {
-    console.error('Logout error:', error);
-    res.status(500).json({ message: 'Server error', error: error.message });
+    return handleRouteError(error, res, next);
   }
 });
 
-// @route   GET /api/auth/me
-// @desc    Get current user
-// @access  Private
-router.get('/me', authenticate, async (req, res) => {
+// ==========================
+// LOGOUT
+// ==========================
+
+router.post('/logout', authenticate, async (
+  req, res, next
+) => {
   try {
-    const user = await User.findById(req.user.userId)
-      .select('-passwordHash')
+    await logAction(
+      auditActions.USER_LOGOUT,
+      {
+        userId: req.user.userId,
+        role: req.user.role
+      },
+      {
+        ipAddress: req.ip,
+        userAgent: req.get('user-agent')
+      }
+    );
+
+    return res.json({
+      message: 'Logged out successfully'
+    });
+
+  } catch (error) {
+    return next(error);
+  }
+});
+
+// ==========================
+// CURRENT USER
+// ==========================
+
+router.get('/me', authenticate, async (
+  req, res, next
+) => {
+  try {
+    const user = await User.findById(
+      req.user.userId
+    )
+      .select('-passwordHash -loginAttempts -lockUntil')
       .populate('clubId', 'name');
 
     if (!user) {
-      return res.status(404).json({ message: 'User not found' });
+      return res.status(404).json({
+        message: 'User not found'
+      });
     }
 
-    res.json({ user });
+    return res.json({ user });
+
   } catch (error) {
-    console.error('Get me error:', error);
-    res.status(500).json({ message: 'Server error', error: error.message });
+    return next(error);
   }
 });
 
